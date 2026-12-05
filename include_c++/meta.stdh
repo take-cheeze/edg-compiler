@@ -388,7 +388,9 @@ namespace std {
         bool __is_u8;
         std::u8string __u8s;
         std::string __s;
-        info __unused = {};
+        /* Not "__unused": the macOS headers (<sys/cdefs.h>) define that as a
+           macro. */
+        info __unused_info = {};
       };
 
       std::optional<__name> name;

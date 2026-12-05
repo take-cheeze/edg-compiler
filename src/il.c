@@ -13062,10 +13062,19 @@ types that were expected to be std::string_view.
     goto done;
   }  /* if */
   std_nsp = symbol_for_namespace_std->variant.namespace_info.ptr;
-  if (!is_namespace_member(svtp) || parent_namespace_of(svtp) != std_nsp ||
-      !is_immediate_class_type(svtp)) {
+  if (!is_namespace_member(svtp) || !is_immediate_class_type(svtp)) {
     result = FALSE;
   } else {
+    /* A member of std, or of an inline namespace of std (libc++ declares
+       its library in std::__1). */
+    a_namespace_ptr nsp = parent_namespace_of(svtp);
+    while (nsp != std_nsp && nsp != NULL && nsp->is_inline &&
+           scp_is_namespace_member(&nsp->source_corresp)) {
+      nsp = parent_namespace_of(nsp);
+    }  /* while */
+    if (nsp != std_nsp) result = FALSE;
+  }  /* if */
+  if (result) {
     a_const_char  *name = unmangled_name_of(&svtp->source_corresp);
     if (name == NULL || strcmp(name, "basic_string_view") != 0) {
       result = FALSE;
