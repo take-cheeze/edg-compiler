@@ -4720,6 +4720,74 @@ called in C mode.
 
 #if ASSIGN_STRING_LITERAL_SEQUENCE_NUMBERS
 
+/* The string literal variables made so far in this translation unit, by the
+   routine they are promoted out of and their sequence number (which the
+   variable's mangled name encodes).  A sequence number is assigned in the
+   function where the literal is scanned, but the constant can be used in
+   another one: a constexpr local of a function whose value is a string
+   literal, read in a lambda of that function, brings the enclosing
+   function's number into the lambda, where the lambda's own literal with
+   that number gets the same mangled name. */
+typedef struct a_string_literal_var_entry *a_string_literal_var_entry_ptr;
+struct a_string_literal_var_entry {
+  a_string_literal_var_entry_ptr next;
+  a_routine_ptr                  routine;
+  unsigned long                  sequence_number;
+  a_constant_ptr                 constant;
+  a_variable_ptr                 variable;
+};
+#define STRING_LITERAL_VAR_TABLE_SIZE 509
+static a_string_literal_var_entry_ptr
+                  string_literal_var_table[STRING_LITERAL_VAR_TABLE_SIZE];
+
+/* A renumbered literal gets a number from here up, past the numbers the
+   scanner gives the literals of one function, so that a literal of the
+   routine itself that is lowered later does not take it. */
+#define FIRST_RENUMBERED_STRING_LITERAL 0x100000UL
+
+static a_string_literal_var_entry_ptr *string_literal_var_bucket(
+                                               a_routine_ptr routine,
+                                               unsigned long sequence_number)
+{
+  unsigned long hash = (unsigned long)(size_t)routine / sizeof(void *) * 31 +
+                       sequence_number;
+  return &string_literal_var_table[hash % STRING_LITERAL_VAR_TABLE_SIZE];
+}  /* string_literal_var_bucket */
+
+
+static a_string_literal_var_entry_ptr find_string_literal_var(
+                                               a_routine_ptr routine,
+                                               unsigned long sequence_number)
+{
+  a_string_literal_var_entry_ptr ep;
+  for (ep = *string_literal_var_bucket(routine, sequence_number);
+       ep != NULL; ep = ep->next) {
+    if (ep->routine == routine && ep->sequence_number == sequence_number) {
+      break;
+    }  /* if */
+  }  /* for */
+  return ep;
+}  /* find_string_literal_var */
+
+
+static void record_string_literal_var(a_routine_ptr  routine,
+                                      a_constant_ptr constant,
+                                      a_variable_ptr variable)
+{
+  unsigned long                   seq = constant->variant.string.sequence_number;
+  a_string_literal_var_entry_ptr *bucket = string_literal_var_bucket(routine,
+                                                                     seq);
+  a_string_literal_var_entry_ptr  ep =
+                          alloc_general_of_type(struct a_string_literal_var_entry);
+  ep->routine = routine;
+  ep->sequence_number = seq;
+  ep->constant = constant;
+  ep->variable = variable;
+  ep->next = *bucket;
+  *bucket = ep;
+}  /* record_string_literal_var */
+
+
 static a_variable_ptr get_variable_for_string_constant(a_constant_ptr constant)
 /*
 constant is a string literal whose string constant has sequence_number != 0.
@@ -4744,8 +4812,23 @@ variable.
     a_routine_ptr          routine;
     a_type_ptr             constant_type = constant->type;
     a_memory_region_number region_to_switch_back_to = curr_il_region_number;
+    a_string_literal_var_entry_ptr ep;
     check_assertion(innermost_function_scope != NULL);
     routine = innermost_function_scope->variant.routine.ptr;
+    ep = find_string_literal_var(routine,
+                                 constant->variant.string.sequence_number);
+    if (ep != NULL && eq_constants(ep->constant, constant)) {
+      /* The same literal, in another constant: share its variable. */
+      constant->assoc_var = ep->variable;
+      return ep->variable;
+    }  /* if */
+    if (ep != NULL) {
+      /* Another literal of this routine has the number (the constant was
+         numbered in another function): give it a number of its own here. */
+      unsigned long seq = FIRST_RENUMBERED_STRING_LITERAL;
+      while (find_string_literal_var(routine, seq) != NULL) seq++;
+      constant->variant.string.sequence_number = seq;
+    }  /* if */
 #if LOWER_STRING_LITERALS_TO_NON_CONST
     if (string_literals_are_const && is_const_qualified_type(constant_type)) {
       /* The expression on top of this has already stripped the const
@@ -4772,6 +4855,7 @@ variable.
                                             innermost_function_scope,
                                             routine);
     switch_back_to_original_region(region_to_switch_back_to);
+    record_string_literal_var(routine, constant, string_var);
     /* Save the pointer in the constant so the variable can be reused. */
     constant->assoc_var = string_var;
   }  /* if */
@@ -23556,6 +23640,9 @@ for each translation unit.
   mptr_i_field = NULL;
 #endif /* !IA64_ABI */
   mptr_f_field = NULL;
+#if ASSIGN_STRING_LITERAL_SEQUENCE_NUMBERS
+  memset(string_literal_var_table, 0, sizeof(string_literal_var_table));
+#endif /* ASSIGN_STRING_LITERAL_SEQUENCE_NUMBERS */
 #if ABI_CHANGES_FOR_RTTI
 #if !IA64_ABI
   dynamic_cast_ref_routine = NULL;
