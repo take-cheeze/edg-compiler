@@ -3134,6 +3134,18 @@ more temp inits in the whole expression.
 }  /* curr_expr_may_contain_unordered_temp_inits */
 
 
+static a_boolean in_consteval_routine(void)
+/*
+Return TRUE if the current context is the definition of a consteval function
+(declared so, or made one by an earlier escalation).
+*/
+{
+  a_routine  *curr_rp = curr_routine_or_null();
+
+  return curr_rp != NULL && curr_rp->is_consteval;
+}  /* in_consteval_routine */
+
+
 static a_boolean consteval_escalation()
 /*
 Return TRUE if the current context is a consteval function definition.  This
@@ -7058,7 +7070,8 @@ diagnostic if appropriate.
         (expr_stack->is_default_arg_expression ||
          expr_stack->consteval_call_need_not_fold)) &&
       !scope_stack_top().in_field_initializer &&
-      ((expr_stack != NULL && expr_stack->in_call_argument) ||
+      ((expr_stack != NULL && expr_stack->in_call_argument &&
+        !in_consteval_routine()) ||
        !consteval_escalation())) {
     /* An argument of another call is checked first: If that call is an
        immediate invocation that folds, the failing call is a subexpression
@@ -7066,7 +7079,9 @@ diagnostic if appropriate.
        only an immediate invocation that is not a subexpression of another
        one is immediate-escalating).  An unfolded call is diagnosed, or makes
        the function immediate, when the full expression is checked (see
-       diagnose_consteval_routine_node). */
+       diagnose_consteval_routine_node).  Not in a consteval function: there
+       no call is an immediate invocation, the enclosing call is not folded,
+       and a pending failure would be left for an unrelated later call. */
     if (expr_stack != NULL && expr_stack->in_call_argument) {
       /* Record a pending consteval failure, unless there already is one. */
       if (pending_consteval_failure.routine == NULL) {
