@@ -7058,7 +7058,15 @@ diagnostic if appropriate.
         (expr_stack->is_default_arg_expression ||
          expr_stack->consteval_call_need_not_fold)) &&
       !scope_stack_top().in_field_initializer &&
-      !consteval_escalation()) {
+      ((expr_stack != NULL && expr_stack->in_call_argument) ||
+       !consteval_escalation())) {
+    /* An argument of another call is checked first: If that call is an
+       immediate invocation that folds, the failing call is a subexpression
+       of it and so does not make the enclosing function immediate (P2564R3:
+       only an immediate invocation that is not a subexpression of another
+       one is immediate-escalating).  An unfolded call is diagnosed, or makes
+       the function immediate, when the full expression is checked (see
+       diagnose_consteval_routine_node). */
     if (expr_stack != NULL && expr_stack->in_call_argument) {
       /* Record a pending consteval failure, unless there already is one. */
       if (pending_consteval_failure.routine == NULL) {
