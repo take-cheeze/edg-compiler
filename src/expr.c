@@ -3684,6 +3684,17 @@ to TRUE.
   /* Restore the previous state wrt. allowing an incomplete return type for
      the current call. */
   expr_stack->in_call_argument = saved_in_call_argument;
+  if (!saved_in_call_argument && pending_consteval_failure.routine != NULL) {
+    /* A failure to fold a consteval call in these arguments was left pending
+       for an enclosing constructor call that might be elided (see
+       scan_ctor_arguments).  These are the arguments of an outermost
+       call, so there is none: drop it.  A call left unfolded is still
+       diagnosed (or makes the function immediate) when the full expression
+       is checked (diagnose_consteval_routine_node); leaving it here had the
+       next elided copy constructor, anywhere later, report it. */
+    pending_consteval_failure.routine = NULL;
+    discard_more_info_list(&pending_consteval_failure.diag_list);
+  }  /* if */
   expr_stack->allow_call_with_incomplete_return_type = 
                                  saved_allow_call_with_incomplete_return_type;
   db_exit();
