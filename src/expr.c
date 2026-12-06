@@ -21819,21 +21819,24 @@ ck_reflection) of a special built-in type (of kind tk_reflection).
           error_if_indefinite_function(&opnd);
         }  /* if */
         if (opnd.symbol != NULL) {
-          /* Handle some expressions that are unusual in other contexts. */
-          if (symbol_is(opnd.symbol, sk_field)) {
+          /* Handle some expressions that are unusual in other contexts.  A
+             name found through a using-directive or using-declaration is a
+             projection: reflect the entity it projects. */
+          a_symbol_ptr  sym = fundamental_symbol_of(opnd.symbol);
+          if (symbol_is(sym, sk_field)) {
             refl_cp->variant.reflection.entity.kind = iek_field;
             refl_cp->variant.reflection.entity.ptr =
-                                        (char*)opnd.symbol->variant.field.ptr;
-          } else if (is_simple_function_symbol(opnd.symbol)) {
+                                        (char*)sym->variant.field.ptr;
+          } else if (is_simple_function_symbol(sym)) {
             refl_cp->variant.reflection.entity.kind = iek_routine;
             refl_cp->variant.reflection.entity.ptr =
-                                      (char*)opnd.symbol->variant.routine.ptr;
-          } else if (is_template_symbol(opnd.symbol)) {
+                                      (char*)sym->variant.routine.ptr;
+          } else if (is_template_symbol(sym)) {
             refl_cp->variant.reflection.entity.kind = iek_template;
             refl_cp->variant.reflection.entity.ptr =
-                                     (char*)opnd.symbol->variant.template_info
+                                     (char*)sym->variant.template_info
                                                        ->il_template_entry;
-          } else if (symbol_is(opnd.symbol, sk_overloaded_function)) {
+          } else if (symbol_is(sym, sk_overloaded_function)) {
             pos_error(ec_reflection_of_overloaded_set, &arg_pos);
             refl_cp->variant.reflection.entity.kind = iek_none;
             refl_cp->variant.reflection.entity.ptr = NULL;
