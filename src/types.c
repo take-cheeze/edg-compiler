@@ -3314,13 +3314,32 @@ TRUE for the prototype instantiation.)
 }  /* is_std_initializer_list_type */
 
 
+a_boolean is_namespace_std_or_inline_in_it(a_namespace_ptr nsp)
+/*
+Return TRUE if nsp is namespace std or an inline namespace in it (directly or
+through other inline namespaces), whose members are members of std: libc++
+declares its library in std::__1.
+*/
+{
+  a_namespace_ptr std_nsp;
+  if (symbol_for_namespace_std == NULL) return FALSE;
+  std_nsp = symbol_for_namespace_std->variant.namespace_info.ptr;
+  while (nsp != std_nsp && nsp != NULL && nsp->is_inline &&
+         scp_is_namespace_member(&nsp->source_corresp)) {
+    nsp = parent_namespace_of(nsp);
+  }  /* while */
+  return nsp != NULL && nsp == std_nsp;
+}  /* is_namespace_std_or_inline_in_it */
+
+
 a_boolean is_std_class(a_type_ptr   tp,
                        a_const_char *name)
 /*
 Return TRUE if the given type refers to a class with the specified name in
 the std namespace.  For instances of class templates, the name is that of the
 template (e.g., if type is std::vector<int> this function returns true when
-name points to the string "vector").
+name points to the string "vector").  A class of an inline namespace of std
+counts (libc++'s std::__1::vector).
 */
 {
   a_boolean  result = FALSE;
@@ -3328,9 +3347,9 @@ name points to the string "vector").
   if (is_immediate_class_type(tp) && symbol_for_namespace_std != NULL) {
     a_symbol_ptr  sym = symbol_for(tp);
     if (!sym->is_class_member &&
-        sym->parent.namespace_ptr == 
-                        symbol_for_namespace_std->variant.namespace_info.ptr) {
-      /* We know tp is a class type that is a member of namespace std.  Now
+        is_namespace_std_or_inline_in_it(sym->parent.namespace_ptr)) {
+      /* We know tp is a class type that is a member of namespace std (or of
+         an inline namespace in it, such as libc++'s std::__1).  Now
          check whether it has the proper name. */
       if (strcmp(sym->header->identifier, name) == 0) {
         result = TRUE;

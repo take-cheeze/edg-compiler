@@ -391,6 +391,7 @@ extern a_boolean is_aggregate_or_union_type(a_type_ptr tp);
 extern a_boolean is_aggregate_type(a_type_ptr tp);
 extern a_boolean is_lambda_closure_type(a_type_ptr tp);
 extern a_boolean is_std_initializer_list_type(a_type_ptr tp);
+extern a_boolean is_namespace_std_or_inline_in_it(a_namespace_ptr nsp);
 extern a_boolean is_std_class(a_type_ptr   tp,
                               a_const_char *name);
 extern a_boolean is_std_nothrow_type(a_type_ptr tp);
