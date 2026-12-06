@@ -3749,6 +3749,17 @@ reflection value for the underlying type, constant, or template.
         unexpected_condition();
     }  /* switch */
   }  /* if */
+  if (rvp->entity.kind == iek_type) {
+    /* A type splice (such as a type template argument written
+       typename[:r:]) is not an alias: it denotes the spliced type itself. */
+    a_type  *tp = (a_type*)rvp->entity.ptr;
+    while (tp != NULL && tp->kind == tk_typeref &&
+           tp->variant.typeref.kind == trk_is_splice &&
+           !tp->variant.typeref.is_dependent) {
+      tp = tp->variant.typeref.type;
+    }  /* while */
+    rvp->entity.ptr = (char*)tp;
+  }  /* if */
 }  /* strip_template_arg */
 
 
