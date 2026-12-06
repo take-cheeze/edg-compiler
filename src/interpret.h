@@ -47,6 +47,11 @@ a_boolean interpret_expr(an_expr_node_ptr  expr,
                          a_constant_ptr    result_con,
                          a_diag_list_ptr   diag_list);
 
+a_boolean interpret_expansion_range(an_expr_node_ptr  range_expr,
+                                    a_constant_ptr    *p_elements,
+                                    a_type_ptr        *p_elem_type,
+                                    a_diag_list_ptr   diag_list);
+
 a_routine_ptr get_constexpr_callee(an_expr_node_ptr  call_expr,
                                    a_diag_list_ptr   diag_list);
 

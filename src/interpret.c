@@ -37072,6 +37072,113 @@ done:
 }  /* interpret_expr */
 
 
+a_boolean interpret_expansion_range(an_expr_node_ptr  range_expr,
+                                    a_constant_ptr    *p_elements,
+                                    a_type_ptr        *p_elem_type,
+                                    a_diag_list_ptr   diag_list)
+/*
+Evaluate range_expr, the expansion-initializer of an iterating expansion
+statement (N5050 [stmt.expand]/5.2), as a constant expression and collect the
+elements of the range it designates (an array, or a class traversed with
+begin and end as by a range-based for loop) as constants.  On success, return
+TRUE with *p_elements the chain (linked through next) of file-scope constants
+for the elements, in order (NULL for an empty range), and *p_elem_type their
+(unqualified) type.  Otherwise return FALSE, with diagnostic info in
+*diag_list; *p_elem_type is left NULL when the expression is not a range at
+all.  The number of elements is fixed at compile time, so this also gives the
+N of the expansion.
+*/
+{
+  a_boolean                    result = TRUE;
+  an_interpreter_state         ips;
+  a_type_ptr                   range_type = skip_typerefs(range_expr->type),
+                               elem_type = NULL;
+  a_reflection_range_plan_ptr  plan = NULL;
+  a_byte                       *storage;
+  a_byte_count                 n_bytes;
+  a_constexpr_address          range_addr;
+  a_constant_array_builder     builder;
+  a_memory_region_number       region_to_switch_back_to;
+  a_call_frame_ptr             frame;
+  a_constexpr_address          no_result;
+
+  *p_elements = NULL;
+  *p_elem_type = NULL;
+  clear_diag_list(diag_list);
+  if (!in_front_end
+#if DO_IL_LOWERING
+      || il_lowering_underway
+#endif /* DO_IL_LOWERING */
+                             ) {
+    return FALSE;
+  }  /* if */
+  if (is_any_reference_type(range_type)) {
+    range_type = skip_typerefs(type_pointed_to(range_type));
+  }  /* if */
+  if (is_array_type(range_type) && !is_incomplete_array_type(range_type)) {
+    elem_type = make_unqualified_type(range_type->variant.array.element_type);
+  } else if (is_class_struct_union_type(range_type) &&
+             has_range_based_member_requirements(range_type)) {
+    /* A class with begin and end members.  (A class without is expanded by
+       destructuring, which is not done here.) */
+    plan = reflection_range_plan_for_type(range_type);
+    if (plan == NULL) plan = build_reflection_range_plan(range_type);
+    if (plan != NULL && plan->usable) {
+      elem_type = make_unqualified_type(plan->iterator->type);
+    }  /* if */
+  }  /* if */
+  if (elem_type == NULL) return FALSE;
+  *p_elem_type = elem_type;
+  if (trans_unit_initialization_needed) {
+    initialize_interpreter_data();
+    trans_unit_initialization_needed = FALSE;
+  }  /* if */
+  init_interpreter_state(&ips, /*is_constant_evaluated=*/TRUE);
+  ips.position = range_expr->position;
+  /* The traversal maps the __range, __begin, __end, and element variables
+     of the plan, which needs a current frame: Use a frame like that of a GNU
+     statement expression (one without a routine). */
+  clear_address(&no_result, (a_byte*)0);
+  frame = alloc_call_frame();
+  push_stmt_expr(&ips, frame, range_expr, no_result);
+  n_bytes = expr_result_size(&ips, range_expr, range_type, &result);
+  if (result) {
+    result = alloc_complete_object(&ips, n_bytes, range_type, storage) &&
+             do_constexpr_expression(&ips, range_expr, storage, storage);
+  }  /* if */
+  if (result) {
+    if (range_expr->is_lvalue || range_expr->is_xvalue) {
+      range_addr = *(a_constexpr_address*)storage;
+    } else {
+      set_active_address(&ips, &range_addr, storage, storage);
+    }  /* if */
+    switch_to_file_scope_region(&region_to_switch_back_to);
+    builder.aggregate = fs_constant(ck_aggregate);
+    switch_back_to_original_region(region_to_switch_back_to);
+    builder.elem_type = elem_type;
+    builder.count = 0;
+    builder.stop_at_null = FALSE;
+    if (plan == NULL) {
+      result = collect_array_elements(&ips, &range_addr, range_type, &builder,
+                                      range_expr);
+    } else {
+      result = iterate_via_reflection_range_plan(
+                                             &ips, plan, &range_addr,
+                                             append_constant_array_element,
+                                             (void*)&builder,
+                                             &range_expr->position);
+    }  /* if */
+    if (result) {
+      *p_elements = builder.aggregate->variant.aggregate.first_constant;
+    }  /* if */
+  }  /* if */
+  pop_call_frame(&ips);
+  *diag_list = ips.diag_list;
+  release_interpreter_state(&ips);
+  return result;
+}  /* interpret_expansion_range */
+
+
 a_routine_ptr get_constexpr_callee(an_expr_node_ptr  call_expr,
                                    a_diag_list_ptr   diag_list)
 /*

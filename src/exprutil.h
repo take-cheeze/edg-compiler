@@ -3420,6 +3420,7 @@ typedef struct a_reflection_range_plan {
 typedef Ptr_map<a_type_ptr, a_reflection_range_plan_ptr>
 		a_reflection_range_plan_map;
 
+extern a_boolean has_range_based_member_requirements(a_type_ptr type);
 extern a_reflection_range_plan_ptr build_reflection_range_plan(
                                                 a_type_ptr  range_type);
 

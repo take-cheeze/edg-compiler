@@ -6421,10 +6421,41 @@ break_label and entry_reachability are passed to expand_expansion_statement.
                                  entry_reachability,
                                  /*check_constexpr=*/TRUE);
     } else {
-      /* Only enumerating expansion statements are supported for now. */
-      pos_error(ec_exp_lbrace,
-                &expansion_initializer_expression(expn_info)->position);
-      *p_erroneous = TRUE;
+      /* An iterating expansion statement (N5050 [stmt.expand]/4.2): The
+         range is evaluated at compile time, which fixes the number of
+         elements, and each element is bound to its value (a constant) rather
+         than through "*(begin + i)" -- the same value, though a reference
+         declaration binds a copy rather than the element of the range.  A
+         destructuring expansion statement ([stmt.expand]/4.3) is not
+         supported yet. */
+      an_expr_node_ptr  range_expr =
+                                   expansion_initializer_expression(expn_info);
+      a_constant_ptr    elements, con;
+      a_type_ptr        elem_type;
+      a_diag_list       diag_list;
+      an_expr_node_ptr  first = NULL, last = NULL, node;
+
+      if (interpret_expansion_range(range_expr, &elements, &elem_type,
+                                    &diag_list)) {
+        for (con = elements; con != NULL; con = con->next) {
+          node = alloc_node_for_constant(con);
+          node->position = range_expr->position;
+          if (last == NULL) first = node; else last->next = node;
+          last = node;
+        }  /* for */
+        expand_expansion_statement(sp, first, break_label,
+                                   entry_reachability,
+                                   /*check_constexpr=*/TRUE);
+      } else if (elem_type != NULL) {
+        /* A range whose traversal is not a constant expression. */
+        error_with_notes(ec_expr_not_constant, &range_expr->position,
+                         &diag_list);
+        *p_erroneous = TRUE;
+      } else {
+        discard_more_info_list(&diag_list);
+        pos_error(ec_exp_lbrace, &range_expr->position);
+        *p_erroneous = TRUE;
+      }  /* if */
     }  /* if */
   }  /* if */
   db_exit();

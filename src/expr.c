@@ -49160,7 +49160,7 @@ otherwise, NULL is returned.
 }  /* look_up_named_member_function */
 
 
-static a_boolean has_range_based_member_requirements(a_type_ptr type)
+a_boolean has_range_based_member_requirements(a_type_ptr type)
 /*
 Returns TRUE if lookups for the "begin" and "end" member functions within the
 class scope meet the requirements for range-based-for; returns FALSE otherwise.
