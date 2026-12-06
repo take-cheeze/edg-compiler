@@ -17801,6 +17801,21 @@ otherwise set both to NULL.
           /* Ignore nested classes in class templates. */
           templ = NULL;
         }  /* if */
+        if (templ != NULL) {
+          /* An instance of a partial specialization is a specialization of
+             the primary template (its argument list already corresponds to
+             the primary template's parameters). */
+          a_symbol_ptr  sym = symbol_for(templ);
+          if (sym != NULL && sym->variant.template_info != NULL &&
+              sym->variant.template_info->primary_template_sym != NULL) {
+            a_symbol_ptr  psym =
+                           sym->variant.template_info->primary_template_sym;
+            if (psym->variant.template_info != NULL &&
+                psym->variant.template_info->il_template_entry != NULL) {
+              templ = psym->variant.template_info->il_template_entry;
+            }  /* if */
+          }  /* if */
+        }  /* if */
       }
       break;
     case iek_routine:
