@@ -35430,11 +35430,19 @@ the value representation of the integer value.
           tmp_complete_obj = tmp_bytes;
         } else {
           /* The consumer of the temporary expects an rvalue.  So we can
-             evaluate the initialization directly into result_storage. */
+             evaluate the initialization directly into result_storage.  The
+             object is the consumer's (e.g., a variable initialized from a
+             "?:" whose operands are prvalues): Addresses of it made during
+             the initialization ("this", and so a pointer into the object
+             that a constructor stores) must carry the allocation sequence
+             number of that storage, not that of the current full-expression,
+             or they expire with it. */
           tmp_bytes = result_storage;
           tmp_complete_obj = complete_object;
           temp_lifetime = TRUE;
-          alloc_seq_number = ips->storage_stack.alloc_seq();
+          alloc_seq_number = result_cap.alloc_seq_number != 0
+                               ? result_cap.alloc_seq_number
+                               : ips->storage_stack.alloc_seq();
         }  /* if */
         if (dyn_init_is(dip, dik_zero)) {
           init_subobject_to_zero(ips, tmp_bytes, tp, tmp_complete_obj);
