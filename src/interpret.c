@@ -18076,6 +18076,19 @@ strip_template_arg and extract_reflected_entity to it (in that order).
     case iek_variable:
       scp = &((a_variable*)rvp->entity.ptr)->source_corresp;
       break;
+    case iek_namespace:
+      /* A namespace alias: its parent is where the alias is declared. */
+      scp = &((a_namespace*)rvp->entity.ptr)->source_corresp;
+      break;
+    case iek_scope:
+      /* A namespace (other than the global one, which has no parent). */
+      { a_scope  *scope = (a_scope*)rvp->entity.ptr;
+        if (scope->kind == sck_namespace &&
+            scope->variant.assoc_namespace != NULL) {
+          scp = &scope->variant.assoc_namespace->source_corresp;
+        }  /* if */
+      }
+      break;
     default:
       break;
   }  /* switch */
