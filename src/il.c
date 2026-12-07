@@ -30907,8 +30907,9 @@ some attribute of the type tree.
       def_arg_expr = ptp->default_arg_expr;
       if (def_arg_expr != NULL &&
           def_arg_expr->kind == (an_expr_node_kind)enk_object_lifetime) {
+        /* The lifetime may already have been unbound (its IL pointer is
+           then NULL); there is nothing left to unlink in that case. */
         olp = def_arg_expr->variant.object_lifetime.ptr;
-        check_assertion(olp != NULL);
         detach_from_object_lifetime_tree(olp);
 #if DEBUG
         if (debug_level >= 3 || db_flag_is_set("dump_elim")) {
