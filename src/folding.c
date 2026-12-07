@@ -10200,22 +10200,6 @@ tpck_expression variant and will point to the given expression.
 }  /* fold_edg_is_deducible */
 
 
-static void fold_sycl_string_result(a_const_char *str, a_constant_ptr constant)
-/*
-Make *constant the value of a SYCL kernel-support builtin that yields a string:
-a const char pointer to a copy of str.  A string literal decays to a pointer to
-its first character, so the constant has that decayed type.  The string is
-copied into file-scope storage, so str may be a temporary buffer.
-*/
-{
-  set_temporary_address_constant(shareable_fs_string_constant(str), constant);
-  constant->type = make_pointer_type(make_qualified_type(
-                                        integer_type((an_integer_kind)ik_char),
-                                        (a_type_qualifier_set)TQ_CONST));
-  constant->implicit_cast = TRUE;
-}  /* fold_sycl_string_result */
-
-
 a_type_ptr sycl_kernel_of_identity(an_expr_node_ptr arg)
 /*
 arg is the KernelIdentity<K>() operand of a SYCL kernel-info builtin: return K,
