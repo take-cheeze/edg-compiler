@@ -285,7 +285,7 @@ fe_only -DTEST_NUMBER=2 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
 "SemaCXX/constant-expression-cxx11.cpp", line 441: error: expression must have a constant value
   constexpr thread_local B b3 { { 1 }, { 2 } };
                               ^
-"SemaCXX/constant-expression-cxx11.cpp", line 441: note: reference or pointer to temporary with limited lifetime
+"SemaCXX/constant-expression-cxx11.cpp", line 441: note: invalid use of address of interpreter storage
   constexpr thread_local B b3 { { 1 }, { 2 } };
                               ^
 
@@ -299,7 +299,7 @@ fe_only -DTEST_NUMBER=2 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
 "SemaCXX/constant-expression-cxx11.cpp", line 444: error: expression must have a constant value
     constexpr thread_local B b2 { { 1 }, { 2 } };
                                 ^
-"SemaCXX/constant-expression-cxx11.cpp", line 444: note: reference or pointer to temporary with limited lifetime
+"SemaCXX/constant-expression-cxx11.cpp", line 444: note: invalid use of address of interpreter storage
     constexpr thread_local B b2 { { 1 }, { 2 } };
                                 ^
 

@@ -127,6 +127,7 @@ gnu/cpp/cpp1y/var-templ76.sft.cpp:fn:-DTEST_NUMBER=1 --c++14:PASS:
 gnu/cpp/cpp1y/var-templ82.sft.cpp:fn:-DTEST_NUMBER=1 --c++14:PASS:
 gnu/cpp/cpp1z/class-deduction70.sft.cpp:fn:-DTEST_NUMBER=1:PASS:
 gnu/cpp/cpp1z/constexpr-if15.sft.cpp:fn:-DTEST_NUMBER=1 --c++17:PASS:
+gnu/cpp/cpp1z/eval-order2/test.mft.cpp:rp:-DTEST_NUMBER=1 --c++17:PASS:
 gnu/cpp/cpp1z/fold6.sft.cpp:fn:-DTEST_NUMBER=1 --c++17:PASS:
 gnu/cpp/cpp23/attr-assume11.sft.cpp:fn:-DTEST_NUMBER=1 --c++11:PASS:
 gnu/cpp/cpp2a/array-conv12.sft.cpp:fp:-DTEST_NUMBER=1 --c++20:ABORT:

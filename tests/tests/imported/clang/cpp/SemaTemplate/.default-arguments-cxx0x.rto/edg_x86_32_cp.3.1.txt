@@ -1,8 +1,4 @@
 fe_only -DTEST_NUMBER=3 --clang -tused -e 200 --no_wrap_diagnostics --clang_version 999999 --c++20 Test_name.c
-"Test_name.c", line 120: error: identifier "a" is undefined
-    template<typename T> void f(T a, int = decltype(a)());
-                                                    ^
-
 "Test_name.c", line 130: error: identifier "c" is undefined
       (void) [](auto c, int x = sizeof(decltype(c))) {};
                                                 ^
@@ -40,4 +36,4 @@ fe_only -DTEST_NUMBER=3 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
                                        ^
           detected during instantiation of function "lambda [](int)->auto [with C=6]" at line 158
 
-5 errors detected in the compilation of "Test_name.c".
+4 errors detected in the compilation of "Test_name.c".
