@@ -77,12 +77,17 @@ jobs:
         with:
           persist-credentials: false
 
+      # nfcxx: the Linux runtime keeps its exception handling state
+      # thread-local unless NFCXX_EH_NO_TLS is set, and a program then needs
+      # --nfcxx_eh_thread_local. The recorded run-test options do not pass it,
+      # so test against the plain-global runtime, as nfcxx's own EDG run does
+      # (nfcxx tests/upstream/edg.sh).
       - name: Configure ${{ env.CI_PRESET }}
         env:
           EDG_BASE: ${{ github.workspace }}/bases/docker/dev-env/${{ env.CI_BASE }}
         run: >-
           cmake --preset "${CI_PRESET}" -DEDG_CPFE_USE_GCOV=ON
-          -DEDG_BUILD_IDENTIFIER=ci
+          -DEDG_BUILD_IDENTIFIER=ci -DNFCXX_EH_NO_TLS=ON
 
       - name: Build ${{ env.CI_PRESET }}
         env:
@@ -152,6 +157,7 @@ jobs:
         run: >-
           cmake --preset "${CI_PRESET}" -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_CXX_FLAGS_RELEASE=-O0 -DEDG_BUILD_IDENTIFIER=ci
+          -DNFCXX_EH_NO_TLS=ON
           "-DCMAKE_CXX_FLAGS=-D__LINE__=0 -w
           -fmacro-prefix-map=$(pwd -P)=."
 
