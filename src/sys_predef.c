@@ -4003,7 +4003,7 @@ str_len should be used to determine the end of the argument.
   a_boolean                err = FALSE;
 
   if (arch == (a_multiversion_arch_kind)mvak_unknown &&
-      !is_gnu_x86_target_option(str, str_len)) {
+      !(gnu_mode && !clang_mode && is_gnu_x86_target_option(str, str_len))) {
     /* An unknown target attribute.  The list of "target" attributes used in
        system headers is continually growing and the front end only recognizes
        those needed to create a resolver routine, so accept unknown attributes
