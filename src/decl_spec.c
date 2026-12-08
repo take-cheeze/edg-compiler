@@ -11361,10 +11361,17 @@ storage_class_specifier:
           if (std_attr_seen) {
             if ((decl_specifiers_seen & (DS_TYPE | DS_VOID)) == 0) {
               /* If no type specifier has been seen yet, ignore the attributes
-                 with an error. GNU mode (g++) takes an attribute there as a
+                 with an error. GNU mode (g++) takes an alignas there as a
                  warning, as GCC does: `using N = alignas(8) T[2];` in HIP's
-                 headers (amd_hip_vector_types.h, the alias of a vector). */
-              if (gnu_mode) {
+                 headers (amd_hip_vector_types.h, the alias of a vector).
+                 A [[...]] attribute there stays an error, as in GCC. */
+              a_boolean        only_alignas = TRUE;
+              an_attribute_ptr sap;
+              for (sap = state->specifier_attributes; sap != NULL;
+                   sap = sap->next) {
+                if (sap->family != af_alignas) only_alignas = FALSE;
+              }  /* for */
+              if (gnu_mode && only_alignas) {
                 pos_warning(ec_unattached_attribute,
                             &state->specifier_attributes->group->position);
               } else {
