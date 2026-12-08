@@ -112,14 +112,6 @@ fe_only -DTEST_NUMBER=2 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
       string_view(int); // not an aggregate
       ^
 
-"Test_name.c", line 180: error: identifier "x" is undefined
-    void test1(int x, int = sizeof(x)); // ok
-                                   ^
-
-"Test_name.c", line 182: error: identifier "x" is undefined
-    void test2(int x, int = decltype(x){}); // ok
-                                     ^
-
 "Test_name.c", line 220: error: reference to local variable of enclosing function is not allowed
           int b = rb;
                   ^
@@ -172,4 +164,4 @@ fe_only -DTEST_NUMBER=2 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
         constexpr int aq = a.q;
                       ^
 
-22 errors detected in the compilation of "Test_name.c".
+20 errors detected in the compilation of "Test_name.c".

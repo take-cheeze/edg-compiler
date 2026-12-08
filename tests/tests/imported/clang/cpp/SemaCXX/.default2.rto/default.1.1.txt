@@ -7,7 +7,15 @@ fe_only -DTEST_NUMBER=1 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
   int f1(int i,          // expected-note {{previous declaration is here}}
              ^
 
-"Test_name.c", line 31: error: identifier "y" is undefined
+"Test_name.c", line 29: error: a parameter is not allowed
+  void g(int x, int y = x); // expected-error {{default argument references parameter 'x'}}
+                        ^
+
+"Test_name.c", line 31: error: a parameter is not allowed
+  void g2(int x, int y, int z = x + y); // expected-error {{default argument references parameter 'x'}} expected-error {{default argument references parameter 'y'}}
+                                ^
+
+"Test_name.c", line 31: error: a parameter is not allowed
   void g2(int x, int y, int z = x + y); // expected-error {{default argument references parameter 'x'}} expected-error {{default argument references parameter 'y'}}
                                     ^
 
@@ -27,7 +35,7 @@ fe_only -DTEST_NUMBER=1 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
       int mem5(int i = b, // OK; use Y::b
                        ^
 
-"Test_name.c", line 69: error: identifier "j" is undefined
+"Test_name.c", line 69: error: a parameter is not allowed
                int k = j, // expected-error{{default argument references parameter 'j'}}
                        ^
 
@@ -83,4 +91,4 @@ fe_only -DTEST_NUMBER=1 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
   template <int I1 = I2, int I2 = 1> struct T {};  // expected-error-re {{use of undeclared identifier 'I2'{{$}}}}
                      ^
 
-17 errors detected in the compilation of "Test_name.c".
+19 errors detected in the compilation of "Test_name.c".

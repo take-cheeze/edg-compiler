@@ -27,14 +27,6 @@ fe_only -DTEST_NUMBER=1 --gnu_version=999999 -tused -e 200 --no_wrap --no_wrap_d
     ss = -4294967294.0;
          ^
 
-"./warn/Wconversion-real-integer.C", line 90: warning: floating-point value does not fit in required integral type
-    fus (4294967294.0);
-         ^
-
-"./warn/Wconversion-real-integer.C", line 91: warning: floating-point value does not fit in required integral type
-    us = 4294967294.0;
-         ^
-
 "./warn/Wconversion-real-integer.C", line 92: warning: floating-point value does not fit in required integral type
     fus (-4294967294.0);
          ^
@@ -57,14 +49,6 @@ fe_only -DTEST_NUMBER=1 --gnu_version=999999 -tused -e 200 --no_wrap --no_wrap_d
 
 "./warn/Wconversion-real-integer.C", line 98: warning: floating-point value does not fit in required integral type
     sc = -500.0;
-         ^
-
-"./warn/Wconversion-real-integer.C", line 99: warning: floating-point value does not fit in required integral type
-    fuc (500.0);
-         ^
-
-"./warn/Wconversion-real-integer.C", line 100: warning: floating-point value does not fit in required integral type
-    uc = 500.0;
          ^
 
 "./warn/Wconversion-real-integer.C", line 101: warning: floating-point value does not fit in required integral type

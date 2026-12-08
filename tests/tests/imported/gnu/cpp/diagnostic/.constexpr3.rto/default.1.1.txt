@@ -16,7 +16,7 @@ fe_only -DTEST_NUMBER=1 --gnu_version=999999 -tused -e 200 --no_wrap --no_wrap_d
 "Test_name.c", line 30: error: expression must have a constant value
     constexpr A a = foo (); // { dg-error "not a constant expression" }
                     ^
-"Test_name.c", line 30: note: invalid use of address of interpreter storage
+"Test_name.c", line 30: note: attempt to access run-time storage
     constexpr A a = foo (); // { dg-error "not a constant expression" }
                     ^
 

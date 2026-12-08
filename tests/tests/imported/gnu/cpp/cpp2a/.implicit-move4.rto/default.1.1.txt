@@ -23,8 +23,4 @@ fe_only -DTEST_NUMBER=1 --gnu_version=999999 -tused -e 200 --no_wrap --no_wrap_d
     void g (decltype(throw x, true));	// { dg-error "use of deleted function|expected" }
                            ^
 
-"Test_name.c", line 82: error: identifier "x" is undefined
-  f6 (X x, int = decltype(throw x, true){}) // { dg-error "use of deleted function|expected" }
-                                ^
-
-7 errors detected in the compilation of "Test_name.c".
+6 errors detected in the compilation of "Test_name.c".

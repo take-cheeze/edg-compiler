@@ -139,10 +139,6 @@ fe_only -DTEST_NUMBER=1 --clang -e 200 --no_wrap_diagnostics --clang_version 999
     vf = d + vf; // expected-warning {{implicit conversion loses floating-point precision}}
            ^
 
-"Test_name.c", line 126: error: mixed vector-scalar operation not allowed
-    vf = vf + 0xffffffff; // expected-warning {{implicit conversion from 'unsigned int' to 'float2' (vector of 2 'float' values) changes value from 4294967295 to 4294967296}}
-            ^
-
 "Test_name.c", line 129: error: mixed vector-scalar operation not allowed
     vd = l + vd; // expected-warning {{implicit conversion from 'long' to 'double2' (vector of 2 'double' values) may lose precision}}
            ^
@@ -159,4 +155,4 @@ fe_only -DTEST_NUMBER=1 --clang -e 200 --no_wrap_diagnostics --clang_version 999
   static void splats(int i, long l, __uint128_t t, float f, double d) {
               ^
 
-29 errors detected in the compilation of "Test_name.c".
+28 errors detected in the compilation of "Test_name.c".

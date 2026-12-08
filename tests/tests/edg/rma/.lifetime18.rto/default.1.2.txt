@@ -1,8 +1,8 @@
 ./a.out
-Allocated 4 bytes starting at 0x412320, ending at 0x412323
-Allocated 360 bytes starting at 0x412348, ending at 0x4124af
+Allocated 4 bytes starting at 0x5555555692a0, ending at 0x5555555692a3
+Allocated 376 bytes starting at 0x5555555692c8, ending at 0x55555556943f
 __throw called
 Pass 1 processing EH stack entry at 0xXXXXXXXX, kind=5
   EH stack entry at 0xXXXXXXXX, kind=try block
-Destroying object at 0x412320
+Destroying object at 0x5555555692a0
 Throw stack at end of free_thrown_object:

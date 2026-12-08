@@ -47,10 +47,6 @@ fe_only -DTEST_NUMBER=2 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
     void g(int = decltype(throw a, 0){});
                                 ^
 
-"Test_name.c", line 143: error: identifier "a" is undefined
-  void test5(A1 a, int = decltype(throw a, 0){}) {}
-                                        ^
-
 "Test_name.c", line 181: error: function "test_non_ctor_conversion::B1::operator test_non_ctor_conversion::C() &&" (declared at line 177) cannot be referenced -- it is a deleted function
     return b; // expected-error {{conversion function from 'B1' to 'C' invokes a deleted function}}
            ^
@@ -173,4 +169,4 @@ fe_only -DTEST_NUMBER=2 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
       ^
           detected during instantiation of "b PR51708::g<b>() [with b=PR51708::a2]" at line 572
 
-41 errors detected in the compilation of "Test_name.c".
+40 errors detected in the compilation of "Test_name.c".

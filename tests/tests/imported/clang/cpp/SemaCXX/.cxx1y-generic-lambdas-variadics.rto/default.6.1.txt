@@ -15,6 +15,10 @@ fe_only -DTEST_NUMBER=6 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
     (void)[](auto... args) -> decltype(args) {}; // expected-error {{type contains unexpanded parameter pack}}
                                        ^
 
+"Test_name.c", line 136: error: a parameter is not allowed
+    (void)[](auto... args, int = args) {}; // expected-error {{default argument contains unexpanded parameter pack}}
+                                 ^
+
 "Test_name.c", line 136: error: identifier "args" is undefined
     (void)[](auto... args, int = args) {}; // expected-error {{default argument contains unexpanded parameter pack}}
                                  ^
@@ -22,6 +26,10 @@ fe_only -DTEST_NUMBER=6 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
 "Test_name.c", line 137: error: parameter pack "args" was referenced but not expanded
     (void)[](auto... args, decltype(args)) {}; // expected-error {{type contains unexpanded parameter pack}}
                                     ^
+
+"Test_name.c", line 139: error: a parameter is not allowed
+    (void)[](auto... args, int = [=] { return args; }()) {}; // expected-error {{default argument contains unexpanded parameter pack}}
+                                              ^
 
 "Test_name.c", line 139: error: identifier "args" is undefined
     (void)[](auto... args, int = [=] { return args; }()) {}; // expected-error {{default argument contains unexpanded parameter pack}}
@@ -66,4 +74,4 @@ fe_only -DTEST_NUMBER=6 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
                    ^
           detected during instantiation of "void PR33082::b(PR33082::Pack<U...>, T...) [with T=<int, int, int>, U=<int *, float *>]" at line 130
 
-16 errors detected in the compilation of "Test_name.c".
+18 errors detected in the compilation of "Test_name.c".
