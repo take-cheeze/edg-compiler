@@ -95,14 +95,9 @@ fe_only -DTEST_NUMBER=1 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
     friend void f3(S2, int a = alias<T &>(1)); // expected-error {{friend declaration specifying a default argument must be a definition}}
                 ^
 
-"Test_name.c", line 194: error: identifier "a" is undefined
-    friend void f2(S1 a, S1 = decltype(a){}); // expected-error {{friend declaration specifying a default argument must be a definition}}
-                                       ^
-          detected during instantiation of class "GH113324::S1<<unnamed>> [with <unnamed>=int]" at line 205
-
 "Test_name.c", line 201: error: reference to void is not allowed
     friend void f3(S2, int a = alias<T &>(1)); // expected-error {{friend declaration specifying a default argument must be a definition}}
                                        ^
           detected during instantiation of class "GH113324::S2<T> [with T=void]" at line 207
 
-20 errors detected in the compilation of "Test_name.c".
+19 errors detected in the compilation of "Test_name.c".
