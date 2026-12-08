@@ -1286,6 +1286,7 @@ EXTERN_THREAD a_boolean
 #define gnu_mode FALSE
 #define clang_mode FALSE
 #define strict_gnu FALSE
+#define cuda_mode FALSE
 #endif /* GNU_EXTENSIONS_ALLOWED || defined(_lint) */
 
 EXTERN_THREAD unsigned long
