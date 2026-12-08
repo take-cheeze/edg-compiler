@@ -30,10 +30,6 @@ fe_only -DTEST_NUMBER=1 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
       X<e> xe; // #cwg2026-xe
            ^
 
-"Test_name.c", line 180: error: identifier "x" is undefined
-    void test1(int x, int = sizeof(x)); // ok
-                                   ^
-
 "Test_name.c", line 217: error: reference to local variable of enclosing function is not allowed
           int a = ra;
                   ^
@@ -94,4 +90,4 @@ fe_only -DTEST_NUMBER=1 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
     S s{}; // cxx98-error {{function definition does not declare parameters}}
        ^
 
-18 errors detected in the compilation of "Test_name.c".
+17 errors detected in the compilation of "Test_name.c".

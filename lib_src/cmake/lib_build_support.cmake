@@ -140,6 +140,15 @@ function(add_edg_cpp_rt_target target_name)
       # nfcxx also builds on a Linux host, sets NFCXX_EH_NO_TLS.
       list(APPEND edg_target_emulation "--nfcxx_eh_thread_local" "-DNFCXX_EH_TLS=1")
     endif()
+    # nfcxx: the system unwinder (lib_src/throw.c) is for a Linux target only.
+    # A cross target (win32, win64, macOS) is built against the host's
+    # headers, whose unwind.h does not suit it, so leave the unwinder out.
+    foreach(edg_rt_arg IN LISTS ARGN)
+      if(edg_rt_arg MATCHES "^--target=" AND
+         NOT edg_rt_arg MATCHES "^--target=linux_")
+        list(APPEND edg_target_emulation "-DNFCXX_EH_NO_UNWIND=1")
+      endif()
+    endforeach()
   elseif(UNIX)
     # When building the library on MacOS machines, we need to enable clang
     # mode so NULL redefinitions specified in the standard C library headers

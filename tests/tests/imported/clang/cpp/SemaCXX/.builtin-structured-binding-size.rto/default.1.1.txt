@@ -131,10 +131,6 @@ fe_only -DTEST_NUMBER=1 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
   static_assert(__builtin_structured_binding_size(P1) == 0);
                                                   ^
 
-"Test_name.c", line 106: error: identifier "array" is undefined
-  void func(int array[14], int x = __builtin_structured_binding_size(decltype(array)));
-                                                                              ^
-
 "Test_name.c", line 106: error: type name is not allowed
   void func(int array[14], int x = __builtin_structured_binding_size(decltype(array)));
                                                                      ^
@@ -262,4 +258,4 @@ fe_only -DTEST_NUMBER=1 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
   int uint_max = __builtin_structured_binding_size(UintMax);
                                                    ^
 
-57 errors detected in the compilation of "Test_name.c".
+56 errors detected in the compilation of "Test_name.c".

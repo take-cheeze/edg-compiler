@@ -171,11 +171,11 @@ fe_only -DTEST_NUMBER=1 --gnu_version=999999 -tused -e 200 --no_wrap --no_wrap_d
   alignas (int);					// { dg-warning "attribute ignored" }
   ^
 
-"Test_name.c", line 64: error: attribute does not apply to any entity
+"Test_name.c", line 64: warning: attribute does not apply to any entity
   inline alignas (int) void baz () {}		// { dg-warning "attribute ignored" }
          ^
 
-"Test_name.c", line 66: error: attribute does not apply to any entity
+"Test_name.c", line 66: warning: attribute does not apply to any entity
   constexpr alignas (int) int qux () { return 0; }	// { dg-warning "attribute ignored" }
             ^
 
@@ -383,4 +383,4 @@ fe_only -DTEST_NUMBER=1 --gnu_version=999999 -tused -e 200 --no_wrap --no_wrap_d
   int const alignas (int) e = 1;			// { dg-warning "attribute ignored" }
                           ^
 
-53 errors detected in the compilation of "Test_name.c".
+51 errors detected in the compilation of "Test_name.c".

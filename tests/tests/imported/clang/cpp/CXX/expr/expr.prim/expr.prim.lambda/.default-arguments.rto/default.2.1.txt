@@ -1,5 +1,5 @@
 fe_only -DTEST_NUMBER=2 --clang -tused -e 200 --no_wrap_diagnostics --clang_version 999999 --c++11 -w Test_name.c
-"Test_name.c", line 19: error: identifier "i" is undefined
+"Test_name.c", line 19: error: a parameter is not allowed
     auto l2 = [](int i, int j = i) {}; // expected-error{{default argument references parameter 'i'}}
                                 ^
 

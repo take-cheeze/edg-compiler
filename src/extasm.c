@@ -705,7 +705,7 @@ done_with_modifiers:
           break;
         }
         /* Otherwise an unknown letter: the default case reports it. */
-        /* FALLTHROUGH */
+        FALLTHROUGH
       default:
 #if GNU_X86_ASM_EXTENSIONS_ALLOWED
 unrecognized:

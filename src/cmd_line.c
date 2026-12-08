@@ -140,7 +140,11 @@ STATIC_THREAD a_byte_boolean
 
 a_boolean gnu_version_given(void)
 {
+#if GNU_EXTENSIONS_ALLOWED
   return option_kind_used[(int)optk_gnu_version];
+#else /* !GNU_EXTENSIONS_ALLOWED */
+  return FALSE;
+#endif /* GNU_EXTENSIONS_ALLOWED */
 }  /* gnu_version_given */
 			/* An array indexed by option kind that indicates
 			   whether the option kind has been specified in

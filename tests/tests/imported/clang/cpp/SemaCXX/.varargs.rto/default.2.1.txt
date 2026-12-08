@@ -11,7 +11,7 @@ fe_only -DTEST_NUMBER=2 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
       void meth(int a, int b = (__builtin_va_start(ap, a), 0)) {}
                                 ^
 
-"Test_name.c", line 29: error: reference to local variable of enclosing function is not allowed
+"Test_name.c", line 29: error: a parameter is not allowed
       void meth(int a, int b = (__builtin_va_start(ap, a), 0)) {}
                                                        ^
 

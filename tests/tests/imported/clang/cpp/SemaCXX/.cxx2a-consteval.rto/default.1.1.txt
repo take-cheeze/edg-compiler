@@ -546,13 +546,6 @@ fe_only -DTEST_NUMBER=1 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
     { B* b; b = new B{&f_eval, 0}; } // expected-error {{is not a constant expression}} expected-note {{to a consteval}}
          ^
 
-"Test_name.c", line 335: error: call to consteval function "temporaries::to_lvalue_ref" did not produce a valid constant expression
-    { int k = const_a_ref(to_lvalue_ref(A().ret_a())); }
-                                       ^
-"Test_name.c", line 335: note: reference or pointer to temporary with limited lifetime
-    { int k = const_a_ref(to_lvalue_ref(A().ret_a())); }
-                                       ^
-
 "Test_name.c", line 592: warning: variable "c" was declared but never referenced
     { Copy c(C); }
            ^
@@ -1027,4 +1020,4 @@ fe_only -DTEST_NUMBER=1 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
   consteval int undefined(); // expected-note {{declared here}}
                 ^
 
-110 errors detected in the compilation of "Test_name.c".
+109 errors detected in the compilation of "Test_name.c".

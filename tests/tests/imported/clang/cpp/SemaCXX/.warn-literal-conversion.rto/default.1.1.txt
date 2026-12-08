@@ -63,10 +63,6 @@ fe_only -DTEST_NUMBER=1 --clang -tused -e 200 --no_wrap_diagnostics --clang_vers
     short s = 32768.0; // expected-warning{{implicit conversion of out of range value from 'double' to 'short' is undefined}}
               ^
 
-"Test_name.c", line 56: warning: floating-point value does not fit in required integral type
-    unsigned short us = 65536.0; // expected-warning{{implicit conversion of out of range value from 'double' to 'unsigned short' is undefined}}
-                        ^
-
 "Test_name.c", line 58: warning: floating-point value does not fit in required integral type
     short s2 = -32769.0; // expected-warning{{implicit conversion of out of range value from 'double' to 'short' is undefined}}
                ^

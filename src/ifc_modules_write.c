@@ -4777,6 +4777,19 @@ a_token_kind for more information about IFC token serialization.
     case tok_vectorcall:
 #endif /* MICROSOFT_EXTENSIONS_ALLOWED */
     case tok_bit_precise_int:
+    case tok_builtin_sycl_unique_stable_name:
+    case tok_builtin_sycl_kernel_name:
+    case tok_builtin_sycl_kernel_param_count:
+    case tok_builtin_sycl_kernel_param_kind:
+    case tok_builtin_sycl_kernel_param_access_target:
+    case tok_builtin_sycl_kernel_param_size:
+    case tok_builtin_sycl_kernel_param_offset:
+    case tok_builtin_sycl_kernel_file_name:
+    case tok_builtin_sycl_kernel_function_name:
+    case tok_builtin_sycl_kernel_line_number:
+    case tok_builtin_sycl_kernel_column_number:
+    case tok_cuda_launch_open:
+    case tok_cuda_launch_close:
       result = ifc_ebts_complex;
       break;
     case tok_gen_constant:

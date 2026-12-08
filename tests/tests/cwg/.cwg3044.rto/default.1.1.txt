@@ -1,13 +1,1 @@
 fe_only -DTEST_NUMBER=1 -A -tused --c++26 Test_name.c
-"Test_name.c", line 20: error: expected a "{"
-    template for (constexpr int s : arr) { // OK, iterating expansion statement
-                                    ^
-
-"Test_name.c", line 26: error: expression must have a constant value
-  static_assert(f() == 6);
-                ^
-"Test_name.c", line 20: note: statement cannot be interpreted
-    template for (constexpr int s : arr) { // OK, iterating expansion statement
-    ^
-
-2 errors detected in the compilation of "Test_name.c".
