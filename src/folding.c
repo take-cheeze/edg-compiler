@@ -10358,6 +10358,33 @@ that is not supported yet.
 }  /* sycl_kernel_int_value */
 
 
+static a_constant_ptr sycl_type_name_constant(a_type_ptr type)
+/*
+Return a file-scope string constant naming type, for the SYCL builtins that
+yield a type's name (__builtin_sycl_unique_stable_name and the kernel name).
+Where the IA-64 ABI mangler is available, that is the type's mangled name (the
+typeinfo string encoding, see mangled_typeinfo_string).  Otherwise (no IL
+lowering, or the Microsoft ABI) it is the type's source spelling, which is
+still stable and distinct for distinct kernel types.
+*/
+{
+#if DO_IL_LOWERING && IA64_ABI
+  return shareable_fs_string_constant(mangled_typeinfo_string(type));
+#else /* !(DO_IL_LOWERING && IA64_ABI) */
+  a_temp_text_buffer_swap            swap;
+  an_il_to_str_output_control_block  octl;
+
+  clear_il_to_str_output_control_block(&octl);
+  octl.output_str = put_str_to_temp_text_buffer_octl;
+  octl.suppress_typedefs = TRUE;
+  form_type(type, &octl);
+  put_ch_to_temp_text_buffer('\0');
+  /* The constant is a copy, so the buffer may go when swap is destroyed. */
+  return shareable_fs_string_constant(temp_text_buffer);
+#endif /* DO_IL_LOWERING && IA64_ABI */
+}  /* sycl_type_name_constant */
+
+
 const char *sycl_kernel_string_value(a_builtin_operation_kind kind,
                                      a_type_ptr               kt)
 /*
@@ -10370,7 +10397,7 @@ until the enclosing function is recorded).  The string is in file-scope storage
   const char *str = "";
 
   if (kind == (a_builtin_operation_kind)bok_builtin_sycl_kernel_name) {
-    str = shareable_fs_string_constant(mangled_typeinfo_string(kt))->variant.string.value;
+    str = sycl_type_name_constant(kt)->variant.string.value;
   } else if (kind == (a_builtin_operation_kind)bok_builtin_sycl_kernel_file_name) {
     a_source_position pos = kt->source_corresp.decl_position;
     a_const_char      *file_name = NULL, *full_name = NULL;
@@ -10458,8 +10485,7 @@ static void fold_builtin_sycl_unique_stable_name(an_expr_node_ptr expr,
 /*
 expr is an enk_builtin_operation node for __builtin_sycl_unique_stable_name
 with one type operand.  For a type that is not template-dependent, *constant
-becomes the const char pointer to the mangled name of the type (the typeinfo
-string encoding, see mangled_typeinfo_string).  A template-dependent type sets
+becomes the name of the type (see sycl_type_name_constant).  A template-dependent type sets
 *not_a_constant so that the operation is folded at instantiation.
 */
 {
@@ -10475,7 +10501,7 @@ string encoding, see mangled_typeinfo_string).  A template-dependent type sets
   }  /* if */
   /* The stable name is a character array (as in the oneAPI headers' KernelInfoImpl, which indexes it and takes its
      length as template arguments): the string constant itself, of type const char[N] with the terminating null. */
-  copy_constant(shareable_fs_string_constant(mangled_typeinfo_string(type)), constant);
+  copy_constant(sycl_type_name_constant(type), constant);
   *not_a_constant = FALSE;
 }  /* fold_builtin_sycl_unique_stable_name */
 
