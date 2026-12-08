@@ -19,8 +19,10 @@ Throw processing for exception handling.
 #include <setjmp.h>
 #include <stdint.h>
 /* nfcxx: the system unwinder (--nfcxx_eh_unwind) is used where the host has unwind.h (the Linux runtime).  The macOS
-   runtime (the cross target, built against the clean-room headers) does not, and does not use the unwinder. */
-#if defined(__has_include) && __has_include(<unwind.h>)
+   runtime (the cross target, built against the clean-room headers) does not, and does not use the unwinder.  A
+   cross target built against the host's headers (win32, win64) finds a unwind.h that does not suit it: the runtime
+   build sets NFCXX_EH_NO_UNWIND for every target but a Linux one (lib_src/cmake/lib_build_support.cmake). */
+#if !defined(NFCXX_EH_NO_UNWIND) && defined(__has_include) && __has_include(<unwind.h>)
 #define NFCXX_EH_UNWIND_RUNTIME 1
 #include <unwind.h>
 #else
