@@ -7445,6 +7445,34 @@ ips->map, or a constructor frame provides *this.
 }  /* unknown_object_is_mapped */
 
 
+static a_boolean constant_has_reinterpret_cast(a_constant_ptr con)
+/*
+Return TRUE if con, or an element of it (through aggregates and repeated
+initializations), is the result of a reinterpret_cast: a value the interpreter
+refuses to load (extract_value_from_constant).  Such a constant cannot be
+materialized as the value of a const variable, though the variable's address
+is still a constant (e.g., a const table of function addresses cast to void*).
+*/
+{
+  for (; con != NULL; ) {
+    if (con->implicit_cast && con->is_reinterpret_cast) return TRUE;
+    if (constant_is(con, ck_aggregate)) {
+      a_constant_ptr elem;
+      for (elem = con->variant.aggregate.first_constant; elem != NULL;
+           elem = elem->next) {
+        if (constant_has_reinterpret_cast(elem)) return TRUE;
+      }  /* for */
+      return FALSE;
+    } else if (constant_is(con, ck_init_repeat)) {
+      con = con->variant.init_repeat.constant;
+    } else {
+      return FALSE;
+    }  /* if */
+  }  /* for */
+  return FALSE;
+}  /* constant_has_reinterpret_cast */
+
+
 static a_boolean register_partial_destruction(
                                            an_interpreter_state  *ips,
                                            a_type_ptr            tp,
@@ -7626,7 +7654,13 @@ by implied_src.
               a_type_ptr      vtp = skip_typerefs(vp->type);
               if (vp->constant_valued || vp->is_constexpr ||
                   (gpp_version_is(any_version) && vp->is_immutable &&
-                   vp->init_kind == initk_static && vtp->size != 0)) {
+                   vp->init_kind == initk_static && vtp->size != 0 &&
+                   /* A value holding the result of a reinterpret_cast (a
+                      const table of function addresses cast to void*) is
+                      not constant: GCC and Clang take the variable's
+                      address as that of run-time storage. */
+                   !constant_has_reinterpret_cast(
+                                               vp->initializer.constant))) {
                 a_byte  *var_bytes;
                 get_stack_bytes(ips, vp, var_bytes);
                 if (var_bytes == NULL) {
@@ -35238,6 +35272,14 @@ the value representation of the integer value.
                                              var, /*copy_for_reuse=*/FALSE,
                                              /*clear_backing_expr=*/FALSE,
                                              /*allow_C_mode_const_var=*/TRUE);
+            if (con != NULL && constant_has_reinterpret_cast(con)) {
+              /* The value cannot be materialized (it holds the result of a
+                 reinterpret_cast), and only the address is asked for here:
+                 refer to the variable as to any run-time variable (below),
+                 as GCC and Clang do.  A later read of its value fails as
+                 a read of run-time storage. */
+              con = NULL;
+            }  /* if */
             if (con != NULL) {
               a_constexpr_address dst_addr;
               alloc_static_object(ips, tp, var_bytes, &result);
