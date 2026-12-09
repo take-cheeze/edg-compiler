@@ -32860,13 +32860,17 @@ Return the last "target" attribute in the given list of attributes; this seems
 to match the GNU behavior (it only acts on the last "target" attribute in
 a set).  As this call is typically made before attribute checking has occurred,
 only consider string attributes (diagnostics will be issued when the
-attributes are later processed for the non-string cases).
+attributes are later processed for the non-string cases).  The attribute
+synthesized from a "#pragma GCC target" (named "GCC-target") is not
+considered: GCC gives the functions under the pragma its target options but
+never makes them function versions.
 */
 {
   an_attribute_ptr  ap, last = NULL;
 
   for (ap = attributes; ap != NULL; ap = ap->next) {
-    if (ap->kind == ak_target) {
+    if (ap->kind == ak_target &&
+        (ap->name == NULL || strcmp(ap->name, "GCC-target") != 0)) {
       an_attribute_arg_ptr  aap = ap->arguments;
       if (aap->kind == (an_attribute_arg_kind)aak_raw_token &&
           aap->variant.token[0] == '"') {
