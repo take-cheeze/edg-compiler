@@ -12065,6 +12065,26 @@ __builtin_bit_cast.
         break;
 #if GNU_VECTOR_TYPES_ALLOWED
       case tk_vector:
+        /* A GNU vector is held like an array: one value per element. */
+        { a_type_ptr     etp = skip_typerefs(tp->variant.vector.element_type);
+          a_targ_size_t  n_elems = num_vector_elements(tp);
+          a_byte_count   etp_n_bytes = value_bytes_for_type(ips, etp, &result);
+          if (result) {
+            for (; n_elems > 0; n_elems--) {
+              if (!translate_interpreter_object_to_target_bytes(
+                                         ips, etp,
+                                         src_storage, src_complete_object,
+                                         dest_storage, dest_bitmap, expr)) {
+                do_constexpr_fail(result);
+                break;
+              }  /* if */
+              src_storage += etp_n_bytes;
+              dest_storage += etp->size;
+              dest_bitmap += etp->size;
+            }  /* for */
+          }  /* if */
+        }
+        break;
 #endif /* GNU_VECTOR_TYPES_ALLOWED */
 #if C99_IL_EXTENSIONS_SUPPORTED
       case tk_imaginary:
@@ -27218,6 +27238,31 @@ cannot be performed.  Used in the implementation of __builtin_bit_cast.
         break;
 #if GNU_VECTOR_TYPES_ALLOWED
       case tk_vector:
+        /* A GNU vector is held like an array: one value per element. */
+        { a_type_ptr     etp = skip_typerefs(tp->variant.vector.element_type);
+          a_targ_size_t  n_elems = num_vector_elements(tp);
+          a_byte_count   etp_n_bytes = value_bytes_for_type(ips, etp, &result);
+          if (result) {
+            for (; n_elems > 0; n_elems--) {
+              if (!translate_target_bytes_to_interpreter_object(ips, etp,
+                                                     src_storage,
+                                                     src_bitmap,
+                                                     dest_storage,
+                                                     dest_complete_object)) {
+                do_constexpr_fail(result);
+                break;
+              }  /* if */
+              if (!subobject_is_initialized(dest_storage,
+                                            dest_complete_object)) {
+                initialized = FALSE;
+              }  /* if */
+              src_storage += etp->size;
+              src_bitmap += etp->size;
+              dest_storage += etp_n_bytes;
+            }  /* for */
+          }  /* if */
+        }
+        break;
 #endif /* GNU_VECTOR_TYPES_ALLOWED */
 #if C99_IL_EXTENSIONS_SUPPORTED
       case tk_imaginary:
@@ -30443,9 +30488,48 @@ the value representation of the integer value.
 #endif /* C99_IL_EXTENSIONS_SUPPORTED */
 #if GNU_VECTOR_TYPES_ALLOWED
               } else if (type_is(tp, tk_vector)) {
-                n_bytes = value_bytes_for_type(ips, tp, &result);
-                (void)memcpy(result_storage, opnd1_value, size_t_arg(n_bytes));
-                mark_subobject_initialized(result_storage, complete_object);
+                a_type_ptr  setp = type_is(opnd1_type, tk_vector) ?
+                       skip_typerefs(opnd1_type->variant.vector.element_type) :
+                       NULL;
+                a_type_ptr  detp =
+                          skip_typerefs(tp->variant.vector.element_type);
+                if (setp != NULL &&
+                    (num_vector_elements(opnd1_type) !=
+                                               num_vector_elements(tp) ||
+                     setp->kind != detp->kind ||
+                     setp->size != detp->size)) {
+                  /* A vector cast between different element types keeps the
+                     bits of the whole vector, but the interpreter holds one
+                     value per element: go through the target bytes as
+                     __builtin_bit_cast does. */
+                  a_targ_size_t  type_size = size_of_type(tp);
+                  a_byte         *tbytes, *tbitmap;
+                  if (!alloc_stack_bytes(ips, (a_byte_count)type_size,
+                                         tbytes) ||
+                      !alloc_stack_bytes(ips, (a_byte_count)type_size,
+                                         tbitmap)) {
+                    do_constexpr_fail(result);
+                  } else {
+                    memzero(tbytes, size_t_arg(type_size));
+                    memzero((char*)tbitmap, size_t_arg(type_size));
+                    if (!translate_interpreter_object_to_target_bytes(
+                                      ips, opnd1_type, opnd1_value,
+                                      opnd1_value, tbytes, tbitmap, expr) ||
+                        !translate_target_bytes_to_interpreter_object(
+                                      ips, tp, tbytes, tbitmap,
+                                      result_storage, complete_object)) {
+                      do_constexpr_fail(result);
+                    } else {
+                      mark_whole_subobject_initialized(
+                               ips, result_storage, tp, complete_object);
+                    }  /* if */
+                  }  /* if */
+                } else {
+                  n_bytes = value_bytes_for_type(ips, tp, &result);
+                  (void)memcpy(result_storage, opnd1_value,
+                               size_t_arg(n_bytes));
+                  mark_subobject_initialized(result_storage, complete_object);
+                }  /* if */
 #endif /* GNU_VECTOR_TYPES_ALLOWED */
               } else if (type_is(tp, tk_reflection)) {
                 /* The conversion is always trivial. */

@@ -1,0 +1,16 @@
+//allowed_words: qu
+[GH #10]
+GNU vector casts between element types in constant expressions
+
+A cast between GNU vector types with different element types (for
+example from 16 unsigned chars to 2 long longs) keeps the bits of the
+whole vector.  The constexpr interpreter converted it element by element
+instead, so a folded initializer got the wrong value:
+
+  typedef unsigned char v16qu __attribute__((vector_size(16)));
+  typedef long long v2di __attribute__((vector_size(16)));
+  v2di m = (v2di)(v16qu){10, 1};  // m[0] was 10 and m[1] 1;
+                                  // now m[0] is 266 and m[1] 0.
+
+Such casts now go through the target bytes, and __builtin_bit_cast now
+accepts GNU vector types in constant expressions.
