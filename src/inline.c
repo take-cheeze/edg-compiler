@@ -2005,6 +2005,16 @@ the routine so it can be inlined on calls from here on.
   } else if (routine->never_inline) {
     /* An inline function can be marked with a "noinline" attribute. */
 #endif /* GNU_EXTENSIONS_ALLOWED || MICROSOFT_EXTENSIONS_ALLOWED */
+#if GNU_EXTENSIONS_ALLOWED
+  } else if (find_attribute(ak_target,
+                            routine->source_corresp.attributes) != NULL) {
+    /* A routine with a "target" attribute (or under "#pragma GCC target")
+       uses instructions its callers may not have enabled: the intrinsics in
+       its body expand only inside a routine compiled for that ISA.  Inlining
+       it here would move them into a caller without the attribute, so the
+       calls are left for the compiler of the generated code, which inlines
+       only where the caller's target allows it. */
+#endif /* GNU_EXTENSIONS_ALLOWED */
   } else if (is_class_struct_union_type(
                  skip_typerefs(routine_type->variant.routine.return_type)) &&
              !body_ends_with_return(scope)) {

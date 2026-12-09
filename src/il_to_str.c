@@ -7844,6 +7844,62 @@ the attribute.  Do the output in the way described by octl.
   }  /* if */
 }  /* form_recorded_gnu_attribute */
 
+#if GNU_EXTENSIONS_ALLOWED
+
+static void form_target_attributes(
+                   an_attribute_ptr                       attributes,
+                   a_boolean                              *need_leading_space,
+                   an_il_to_str_output_control_block_ptr  octl)
+/*
+Render each GNU "target" attribute in the given list (from the attribute or
+from "#pragma GCC target") as __attribute__((__target__(...))), so that the
+compiler of the generated code enables the instruction sets the routine uses
+(its intrinsics expand only where the ISA is enabled).  "default" is skipped:
+it only names the fallback of a multiversioned C++ routine, which lowering has
+already replaced by a resolver.  The arguments are string literals; adjacent
+ones (the pragma's list) are separated by commas.
+*/
+{
+  an_attribute_ptr ap;
+
+  for (ap = attributes; ap != NULL; ap = ap->next) {
+    an_attribute_arg_ptr aap;
+    a_boolean            any = FALSE, prev_string = FALSE;
+    if (ap->kind != (an_attribute_kind)ak_target) continue;
+    for (aap = ap->arguments; aap != NULL; aap = aap->next) {
+      if ((aap->kind == (an_attribute_arg_kind)aak_token ||
+           aap->kind == (an_attribute_arg_kind)aak_raw_token) &&
+          aap->variant.token[0] == '"') {
+        if (strcmp(aap->variant.token, "\"default\"") == 0) {
+          any = FALSE;
+          break;
+        }  /* if */
+        any = TRUE;
+      }  /* if */
+    }  /* for */
+    if (!any) continue;
+    if (*need_leading_space) {
+      octl->output_str(" ", octl);
+    }  /* if */
+    octl->output_str("__attribute__((__target__(", octl);
+    for (aap = ap->arguments; aap != NULL; aap = aap->next) {
+      if (aap->kind != (an_attribute_arg_kind)aak_token &&
+          aap->kind != (an_attribute_arg_kind)aak_raw_token) continue;
+      if (aap->variant.token[0] == '"') {
+        if (prev_string) octl->output_str(",", octl);
+        prev_string = TRUE;
+      } else {
+        prev_string = FALSE;
+      }  /* if */
+      octl->output_str(aap->variant.token, octl);
+    }  /* for */
+    octl->output_str(")))", octl);
+    *need_leading_space = TRUE;
+  }  /* for */
+}  /* form_target_attributes */
+
+#endif /* GNU_EXTENSIONS_ALLOWED */
+
 #if GNU_VISIBILITY_ATTRIBUTE_ALLOWED
 
 static void form_ELF_visibility_attribute(
@@ -8263,6 +8319,9 @@ Do the output in the way described by octl.
                                   &need_leading_space, octl);
       form_recorded_gnu_attribute(ak_warning, attributes,
                                   &need_leading_space, octl);
+#if GNU_EXTENSIONS_ALLOWED
+      form_target_attributes(attributes, &need_leading_space, octl);
+#endif /* GNU_EXTENSIONS_ALLOWED */
     }  /* if */
     if (rout->is_initialization_routine) {
 #if GNU_INIT_PRIORITY_ATTRIBUTE_ALLOWED

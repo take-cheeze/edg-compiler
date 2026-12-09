@@ -3474,6 +3474,70 @@ is found, mvak_unknown is returned.
   return result;
 }  /* find_target_attribute */
 
+/*
+The "target" option names GCC's x86 back end accepts (gcc/config/i386/i386-options.cc,
+ix86_valid_target_attribute_inner_p, up to GCC 15), other than those in
+target_attributes.  The front end has no resolver entry for them, so a routine that
+names one is not a candidate for multiversioning (see find_target_attribute), but the
+name is valid: the back end (GCC, through the generated C) knows what to do with it.
+Each ISA name may also be given with a "no-" prefix, and the "arch=", "tune=",
+"fpmath=" and "prefer-vector-width=" options take any value.
+*/
+static constexpr a_const_char *gnu_x86_target_option_names[] = {
+  "3dnow", "3dnowa", "abm", "adx", "aes", "amx-avx512", "amx-bf16",
+  "amx-complex", "amx-fp16", "amx-fp8", "amx-int8", "amx-movrs", "amx-tf32",
+  "amx-tile", "amx-transpose", "apxf", "avx", "avx10.1", "avx10.1-256",
+  "avx10.1-512", "avx10.2", "avx10.2-256", "avx10.2-512", "avx2",
+  "avx5124fmaps", "avx5124vnniw", "avx512bf16", "avx512bitalg", "avx512bw",
+  "avx512cd", "avx512dq", "avx512er", "avx512f", "avx512fp16", "avx512ifma",
+  "avx512pf", "avx512vbmi", "avx512vbmi2", "avx512vl", "avx512vnni",
+  "avx512vp2intersect", "avx512vpopcntdq", "avxifma", "avxneconvert",
+  "avxvnni", "avxvnniint16", "avxvnniint8", "bmi", "bmi2", "cldemote",
+  "clflushopt", "clwb", "clzero", "cmpccxadd", "crc32", "cx16", "enqcmd",
+  "evex512", "f16c", "fma", "fma4", "fsgsbase", "fxsr", "gfni", "hle",
+  "hreset", "kl", "lwp", "lzcnt", "mmx", "movbe", "movdir64b", "movdiri",
+  "movrs", "mwait", "mwaitx", "pclmul", "pconfig", "pku", "popcnt",
+  "prefetchi", "prefetchwt1", "prfchw", "ptwrite", "raoint", "rdpid",
+  "rdrnd", "rdseed", "rtm", "sahf", "serialize", "sgx", "sha", "sha512",
+  "shstk", "sm3", "sm4", "sse", "sse2", "sse3", "sse4", "sse4.1", "sse4.2",
+  "sse4a", "ssse3", "tbm", "tsxldtrk", "uintr", "usermsr", "vaes",
+  "vpclmulqdq", "waitpkg", "wbnoinvd", "widekl", "xop", "xsave", "xsavec",
+  "xsaveopt", "xsaves",
+  /* Flag options. */
+  "align-stringops", "cld", "fancy-math-387", "general-regs-only",
+  "ieee-fp", "inline-all-stringops", "inline-stringops-dynamically",
+  "recip", "80387", "hard-float",
+};
+
+static a_boolean is_gnu_x86_target_option(a_const_char *str, size_t str_len)
+/*
+Return TRUE if the "target" argument pointed to by str (of length str_len, not
+necessarily NULL terminated) is one GCC's x86 back end accepts.
+*/
+{
+  static constexpr a_const_char *valued[] = {
+    "arch=", "tune=", "fpmath=", "prefer-vector-width=", "branch-cost=",
+  };
+  size_t i;
+
+  for (i = 0; i < sizeof(valued) / sizeof(valued[0]); i++) {
+    size_t n = strlen(valued[i]);
+    if (str_len > n && strncmp(str, valued[i], n) == 0) return TRUE;
+  }  /* for */
+  if (str_len > 3 && strncmp(str, "no-", 3) == 0) {
+    str += 3;
+    str_len -= 3;
+  }  /* if */
+  for (i = 0; i < sizeof(gnu_x86_target_option_names) /
+                  sizeof(gnu_x86_target_option_names[0]); i++) {
+    if (strlen(gnu_x86_target_option_names[i]) == str_len &&
+        strncmp(str, gnu_x86_target_option_names[i], str_len) == 0) {
+      return TRUE;
+    }  /* if */
+  }  /* for */
+  return FALSE;
+}  /* is_gnu_x86_target_option */
+
 #if DO_IL_LOWERING
 
 a_const_char *target_name_for_builtin(a_multiversion_arch_kind arch)
@@ -3938,7 +4002,8 @@ str_len should be used to determine the end of the argument.
   a_multiversion_arch_kind arch = find_target_attribute(str, str_len);
   a_boolean                err = FALSE;
 
-  if (arch == (a_multiversion_arch_kind)mvak_unknown) {
+  if (arch == (a_multiversion_arch_kind)mvak_unknown &&
+      !(gnu_mode && !clang_mode && is_gnu_x86_target_option(str, str_len))) {
     /* An unknown target attribute.  The list of "target" attributes used in
        system headers is continually growing and the front end only recognizes
        those needed to create a resolver routine, so accept unknown attributes

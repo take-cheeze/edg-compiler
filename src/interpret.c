@@ -7445,6 +7445,46 @@ ips->map, or a constructor frame provides *this.
 }  /* unknown_object_is_mapped */
 
 
+static a_boolean constant_has_reinterpret_cast(a_constant_ptr con)
+/*
+Return TRUE if con, or an element of it (through aggregates and repeated
+initializations), is the result of a reinterpret_cast or of a cast that acts
+as one (e.g., the C-style cast (void*)&f of a function): a value the interpreter
+refuses to load (extract_value_from_constant).  Such a constant cannot be
+materialized as the value of a const variable, though the variable's address
+is still a constant (e.g., a const table of function addresses cast to void*).
+*/
+{
+  for (; con != NULL; ) {
+    if (con->implicit_cast &&
+        (con->is_reinterpret_cast || con->is_reinterpret_like_cast)) {
+      return TRUE;
+    }  /* if */
+    if (con->implicit_cast && con->expr != NULL &&
+        con->expr->kind == enk_operation &&
+        con->expr->variant.operation.kind == eok_cast &&
+        (con->expr->variant.operation.is_reinterpret_cast ||
+         con->expr->variant.operation.is_reinterpret_like_cast)) {
+      /* The backing expression is such a cast: a C-style cast (void*)&f. */
+      return TRUE;
+    }  /* if */
+    if (constant_is(con, ck_aggregate)) {
+      a_constant_ptr elem;
+      for (elem = con->variant.aggregate.first_constant; elem != NULL;
+           elem = elem->next) {
+        if (constant_has_reinterpret_cast(elem)) return TRUE;
+      }  /* for */
+      return FALSE;
+    } else if (constant_is(con, ck_init_repeat)) {
+      con = con->variant.init_repeat.constant;
+    } else {
+      return FALSE;
+    }  /* if */
+  }  /* for */
+  return FALSE;
+}  /* constant_has_reinterpret_cast */
+
+
 static a_boolean register_partial_destruction(
                                            an_interpreter_state  *ips,
                                            a_type_ptr            tp,
@@ -7626,7 +7666,13 @@ by implied_src.
               a_type_ptr      vtp = skip_typerefs(vp->type);
               if (vp->constant_valued || vp->is_constexpr ||
                   (gpp_version_is(any_version) && vp->is_immutable &&
-                   vp->init_kind == initk_static && vtp->size != 0)) {
+                   vp->init_kind == initk_static && vtp->size != 0 &&
+                   /* A value holding the result of a reinterpret_cast (a
+                      const table of function addresses cast to void*) is
+                      not constant: GCC and Clang take the variable's
+                      address as that of run-time storage. */
+                   !constant_has_reinterpret_cast(
+                                               vp->initializer.constant))) {
                 a_byte  *var_bytes;
                 get_stack_bytes(ips, vp, var_bytes);
                 if (var_bytes == NULL) {
@@ -12019,6 +12065,26 @@ __builtin_bit_cast.
         break;
 #if GNU_VECTOR_TYPES_ALLOWED
       case tk_vector:
+        /* A GNU vector is held like an array: one value per element. */
+        { a_type_ptr     etp = skip_typerefs(tp->variant.vector.element_type);
+          a_targ_size_t  n_elems = num_vector_elements(tp);
+          a_byte_count   etp_n_bytes = value_bytes_for_type(ips, etp, &result);
+          if (result) {
+            for (; n_elems > 0; n_elems--) {
+              if (!translate_interpreter_object_to_target_bytes(
+                                         ips, etp,
+                                         src_storage, src_complete_object,
+                                         dest_storage, dest_bitmap, expr)) {
+                do_constexpr_fail(result);
+                break;
+              }  /* if */
+              src_storage += etp_n_bytes;
+              dest_storage += etp->size;
+              dest_bitmap += etp->size;
+            }  /* for */
+          }  /* if */
+        }
+        break;
 #endif /* GNU_VECTOR_TYPES_ALLOWED */
 #if C99_IL_EXTENSIONS_SUPPORTED
       case tk_imaginary:
@@ -27172,6 +27238,31 @@ cannot be performed.  Used in the implementation of __builtin_bit_cast.
         break;
 #if GNU_VECTOR_TYPES_ALLOWED
       case tk_vector:
+        /* A GNU vector is held like an array: one value per element. */
+        { a_type_ptr     etp = skip_typerefs(tp->variant.vector.element_type);
+          a_targ_size_t  n_elems = num_vector_elements(tp);
+          a_byte_count   etp_n_bytes = value_bytes_for_type(ips, etp, &result);
+          if (result) {
+            for (; n_elems > 0; n_elems--) {
+              if (!translate_target_bytes_to_interpreter_object(ips, etp,
+                                                     src_storage,
+                                                     src_bitmap,
+                                                     dest_storage,
+                                                     dest_complete_object)) {
+                do_constexpr_fail(result);
+                break;
+              }  /* if */
+              if (!subobject_is_initialized(dest_storage,
+                                            dest_complete_object)) {
+                initialized = FALSE;
+              }  /* if */
+              src_storage += etp->size;
+              src_bitmap += etp->size;
+              dest_storage += etp_n_bytes;
+            }  /* for */
+          }  /* if */
+        }
+        break;
 #endif /* GNU_VECTOR_TYPES_ALLOWED */
 #if C99_IL_EXTENSIONS_SUPPORTED
       case tk_imaginary:
@@ -30397,9 +30488,48 @@ the value representation of the integer value.
 #endif /* C99_IL_EXTENSIONS_SUPPORTED */
 #if GNU_VECTOR_TYPES_ALLOWED
               } else if (type_is(tp, tk_vector)) {
-                n_bytes = value_bytes_for_type(ips, tp, &result);
-                (void)memcpy(result_storage, opnd1_value, size_t_arg(n_bytes));
-                mark_subobject_initialized(result_storage, complete_object);
+                a_type_ptr  setp = type_is(opnd1_type, tk_vector) ?
+                       skip_typerefs(opnd1_type->variant.vector.element_type) :
+                       NULL;
+                a_type_ptr  detp =
+                          skip_typerefs(tp->variant.vector.element_type);
+                if (setp != NULL &&
+                    (num_vector_elements(opnd1_type) !=
+                                               num_vector_elements(tp) ||
+                     setp->kind != detp->kind ||
+                     setp->size != detp->size)) {
+                  /* A vector cast between different element types keeps the
+                     bits of the whole vector, but the interpreter holds one
+                     value per element: go through the target bytes as
+                     __builtin_bit_cast does. */
+                  a_targ_size_t  type_size = size_of_type(tp);
+                  a_byte         *tbytes, *tbitmap;
+                  if (!alloc_stack_bytes(ips, (a_byte_count)type_size,
+                                         tbytes) ||
+                      !alloc_stack_bytes(ips, (a_byte_count)type_size,
+                                         tbitmap)) {
+                    do_constexpr_fail(result);
+                  } else {
+                    memzero(tbytes, size_t_arg(type_size));
+                    memzero((char*)tbitmap, size_t_arg(type_size));
+                    if (!translate_interpreter_object_to_target_bytes(
+                                      ips, opnd1_type, opnd1_value,
+                                      opnd1_value, tbytes, tbitmap, expr) ||
+                        !translate_target_bytes_to_interpreter_object(
+                                      ips, tp, tbytes, tbitmap,
+                                      result_storage, complete_object)) {
+                      do_constexpr_fail(result);
+                    } else {
+                      mark_whole_subobject_initialized(
+                               ips, result_storage, tp, complete_object);
+                    }  /* if */
+                  }  /* if */
+                } else {
+                  n_bytes = value_bytes_for_type(ips, tp, &result);
+                  (void)memcpy(result_storage, opnd1_value,
+                               size_t_arg(n_bytes));
+                  mark_subobject_initialized(result_storage, complete_object);
+                }  /* if */
 #endif /* GNU_VECTOR_TYPES_ALLOWED */
               } else if (type_is(tp, tk_reflection)) {
                 /* The conversion is always trivial. */
@@ -35238,6 +35368,14 @@ the value representation of the integer value.
                                              var, /*copy_for_reuse=*/FALSE,
                                              /*clear_backing_expr=*/FALSE,
                                              /*allow_C_mode_const_var=*/TRUE);
+            if (con != NULL && constant_has_reinterpret_cast(con)) {
+              /* The value cannot be materialized (it holds the result of a
+                 reinterpret_cast), and only the address is asked for here:
+                 refer to the variable as to any run-time variable (below),
+                 as GCC and Clang do.  A later read of its value fails as
+                 a read of run-time storage. */
+              con = NULL;
+            }  /* if */
             if (con != NULL) {
               a_constexpr_address dst_addr;
               alloc_static_object(ips, tp, var_bytes, &result);
