@@ -7448,14 +7448,26 @@ ips->map, or a constructor frame provides *this.
 static a_boolean constant_has_reinterpret_cast(a_constant_ptr con)
 /*
 Return TRUE if con, or an element of it (through aggregates and repeated
-initializations), is the result of a reinterpret_cast: a value the interpreter
+initializations), is the result of a reinterpret_cast or of a cast that acts
+as one (e.g., the C-style cast (void*)&f of a function): a value the interpreter
 refuses to load (extract_value_from_constant).  Such a constant cannot be
 materialized as the value of a const variable, though the variable's address
 is still a constant (e.g., a const table of function addresses cast to void*).
 */
 {
   for (; con != NULL; ) {
-    if (con->implicit_cast && con->is_reinterpret_cast) return TRUE;
+    if (con->implicit_cast &&
+        (con->is_reinterpret_cast || con->is_reinterpret_like_cast)) {
+      return TRUE;
+    }  /* if */
+    if (con->implicit_cast && con->expr != NULL &&
+        con->expr->kind == enk_operation &&
+        con->expr->variant.operation.kind == eok_cast &&
+        (con->expr->variant.operation.is_reinterpret_cast ||
+         con->expr->variant.operation.is_reinterpret_like_cast)) {
+      /* The backing expression is such a cast: a C-style cast (void*)&f. */
+      return TRUE;
+    }  /* if */
     if (constant_is(con, ck_aggregate)) {
       a_constant_ptr elem;
       for (elem = con->variant.aggregate.first_constant; elem != NULL;

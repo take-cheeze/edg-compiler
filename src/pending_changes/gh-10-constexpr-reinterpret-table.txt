@@ -8,3 +8,6 @@ because the variable was folded to its value.  For example:
   struct S { const void* p; };
   const S tab[] = { { reinterpret_cast<const void*>(16) } };
   constexpr const S* p = tab;  // Previously an error.
+
+The same holds for a C-style cast that acts as a reinterpret_cast, such as
+(void*)&f for a function f.
