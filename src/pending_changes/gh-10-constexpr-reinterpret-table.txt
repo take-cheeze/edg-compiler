@@ -1,0 +1,10 @@
+[GH #10]
+GNU C++ mode: Address of a const table holding a reinterpret_cast value
+
+In GNU C++ mode, taking the address of a const variable whose initializer
+holds a reinterpret_cast value was rejected in a constant expression,
+because the variable was folded to its value.  For example:
+
+  struct S { const void* p; };
+  const S tab[] = { { reinterpret_cast<const void*>(16) } };
+  constexpr const S* p = tab;  // Previously an error.
