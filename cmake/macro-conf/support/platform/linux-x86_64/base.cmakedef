@@ -36,3 +36,7 @@ TARGET_CONFIGURATION_6=linux_riscv64
 # Import the named linux_riscv32 target as target configuration #7
 import <support/target/linux_riscv32/base>
 TARGET_CONFIGURATION_7=linux_riscv32
+
+# nfcxx: import the named mingw64 target (MinGW-w64 x86-64) as target configuration #8
+import <support/target/mingw64/base>
+TARGET_CONFIGURATION_8=mingw64

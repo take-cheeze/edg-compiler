@@ -1991,7 +1991,9 @@ instead of being mapped on an actual header file.
     if (target_is_arm_based() && !ms_compat) {
       /* The ARM __builtin_va_list type is struct __va_list. */
       tp = make_va_list_tag_type();
-    } else if (target_is_x86_based() && target_is_64_bits() && !ms_compat) {
+    } else if (target_is_x86_based() && target_is_64_bits() && !ms_compat &&
+               targ_sizeof_long != 4) {
+      /* nfcxx: an LLP64 x86-64 target (mingw64: MinGW-w64's gcc on Windows x64) has the Windows va_list, char* (below). */
       /* The x86-64 __builtin_va_list type is defined as follows:
            struct __va_list_tag {
              unsigned int  gp_offset;
@@ -3368,7 +3370,10 @@ Define system-specific predefined macros and builtin #assert predicates
   /* The Linux predefined macros describe the target, so they are skipped when the target is macOS. The cross
      configuration (NFCXX_TARGET_APPLE, set in build/cross-macos.env only) builds a front end on a Linux host for a
      macOS target, whose libc++ must not take the glibc branch. Native Linux builds leave the variable unset. */
-  if (getenv("NFCXX_TARGET_APPLE") == NULL)
+  /* nfcxx: nor when the target is MinGW-w64 (--target mingw64, Windows x64): its table, lib_mingw64/predefined_macros.txt, is
+     MinGW gcc's own (scripts/win-predef.rb), with __x86_64__ and the rest, and no __linux__ / __unix__. */
+  if (getenv("NFCXX_TARGET_APPLE") == NULL &&
+      !(auxiliary_info_dir_name != NULL && strstr(auxiliary_info_dir_name, "_mingw64") != NULL))
     enter_linux_predefined_macros();
 #else /* !defined(__linux__) */
 #ifdef __sparc
