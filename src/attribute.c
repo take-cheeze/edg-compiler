@@ -367,6 +367,7 @@ static constexpr an_attr_descr known_attr_table[] = {
   { "weakref", "?(sn)", "gx(40100-)", ak_weakref },
   { "abi_tag", "?(sn+)", "gx(40800-)", ak_abi_tag },
   { "no_specializations", "?(sn)", "l+[clang](200000-)",ak_no_specializations},
+  { "unchecked", "", "c+[nfcxx]", ak_nfcxx_unchecked },
 #endif /* GNU_EXTENSIONS_ALLOWED */
 
 #if MICROSOFT_EXTENSIONS_ALLOWED
@@ -593,6 +594,7 @@ static an_attr_application_fn apply_pass_object_size_attr;
 static an_attr_application_fn apply_naked_attr;
 #endif /* GNU_NAKED_ATTRIBUTE_ALLOWED || MICROSOFT_EXTENSIONS_ALLOWED */
 static an_attr_application_fn apply_noinline_attr;
+static an_attr_application_fn apply_nfcxx_unchecked_attr;
 static an_attr_application_fn apply_nothrow_attr;
 static an_attr_application_fn apply_pure_attr;
 static an_attr_application_fn apply_section_attr;
@@ -736,6 +738,7 @@ STATIC_THREAD an_attr_appl_descr known_attr_appl_table[(int)ak_last+1] = {
   { ak_naked, "r", apply_naked_attr },
 #endif /* GNU_NAKED_ATTRIBUTE_ALLOWED || MICROSOFT_EXTENSIONS_ALLOWED */
   { ak_noinline, "t|p|r|v|d", apply_noinline_attr },
+  { ak_nfcxx_unchecked, "r", apply_nfcxx_unchecked_attr },
   { ak_nothrow, "t|r|v|d", apply_nothrow_attr },
   { ak_pure, "r|Wv", apply_pure_attr },
   { ak_section, "r|v:-a!", apply_section_attr },
@@ -912,6 +915,7 @@ STATIC_THREAD an_attr_corresp_descr attr_corresp_table[] = {
             NO_CHECKING_FN },
   { ak_deprecated, af_last, iek_last, ACF_MATCH_OPTIONAL, NO_CHECKING_FN },
   { ak_maybe_unused, af_last, iek_last, ACF_MATCH_OPTIONAL, NO_CHECKING_FN },
+  { ak_nfcxx_unchecked, af_last, iek_last, ACF_MATCH_OPTIONAL, NO_CHECKING_FN },
 #if GNU_EXTENSIONS_ALLOWED || MICROSOFT_EXTENSIONS_ALLOWED
   { ak_noinline, af_last, iek_last, ACF_MATCH_OPTIONAL, NO_CHECKING_FN },
   { ak_nothrow, af_last, iek_last, ACF_MATCH_OPTIONAL, NO_CHECKING_FN },
@@ -973,6 +977,7 @@ static constexpr a_const_char *valid_attribute_namespaces[] = {
   "__gnu__",
   "msvc",
   "_Clang",
+  "nfcxx",
 #if INCLUDE_EDG_TEST_ATTRIBUTES
   "edg",
 #endif /* INCLUDE_EDG_TEST_ATTRIBUTES */
@@ -6092,6 +6097,22 @@ cause linker errors.  GCC in C mode will warn on this while it does not in C++.
   return result;
 }  /* gnu_accepts_noinline_on_inline_routine */
 
+
+/*
+The given entity must be a routine.  Apply the nfcxx "unchecked" attribute
+([[nfcxx::unchecked]]) to it: the Path B borrow checker does not check its body.
+*/
+static char* apply_nfcxx_unchecked_attr(an_attribute_ptr  ap,
+                                        char              *entity,
+                                        an_il_entry_kind  entity_kind)
+{
+  if (entity_kind == iek_routine) {
+    ((a_routine_ptr)entity)->nfcxx_unchecked = TRUE;
+  } else {
+    report_bad_attribute_target(es_error, ap);
+  }  /* if */
+  return entity;
+}  /* apply_nfcxx_unchecked_attr */
 
 static char* apply_noinline_attr(an_attribute_ptr  ap,
                                  char              *entity,

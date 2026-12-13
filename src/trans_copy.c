@@ -1410,6 +1410,7 @@ not being eliminated.
   if (routine->never_throws) corresp_routine->never_throws = TRUE;
 #if GNU_EXTENSIONS_ALLOWED || MICROSOFT_EXTENSIONS_ALLOWED
   if (routine->never_inline) corresp_routine->never_inline = TRUE;
+  if (routine->nfcxx_unchecked) corresp_routine->nfcxx_unchecked = TRUE;
 #if GNU_NAKED_ATTRIBUTE_ALLOWED || MICROSOFT_EXTENSIONS_ALLOWED
   if (routine->is_naked) corresp_routine->is_naked = TRUE;
 #endif /* GNU_NAKED_ATTRIBUTE_ALLOWED || MICROSOFT_EXTENSIONS_ALLOWED */

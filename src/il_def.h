@@ -3031,6 +3031,7 @@ enum an_attribute_kind : a_byte {
   ak_naked,		/* "naked" (gnu, ms). */
 #endif /* GNU_NAKED_ATTRIBUTE_ALLOWED || MICROSOFT_EXTENSIONS_ALLOWED */
   ak_noinline,		/* "noinline" (gnu, ms). */
+  ak_nfcxx_unchecked,	/* "unchecked" ([[nfcxx::unchecked]]). */
   ak_nothrow,		/* "nothrow" (gnu, ms). */
   ak_pure,		/* "pure" (gnu, ms). */
   ak_section,		/* "section" (gnu) or "allocate" (ms). */
@@ -12635,6 +12636,9 @@ typedef struct a_routine {
 			   attribute applied to it. */
 #if GNU_EXTENSIONS_ALLOWED || MICROSOFT_EXTENSIONS_ALLOWED
   a_bit_field	never_inline:1;
+			/* TRUE for a routine marked [[nfcxx::unchecked]]: the Path B borrow checker
+			   does not check it. */
+  a_bit_field	nfcxx_unchecked:1;
 			/* TRUE for routines declared with the "noinline"
 			   attribute; this indicates that a code generator
 			   should never attempt to inline calls to this

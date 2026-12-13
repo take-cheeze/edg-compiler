@@ -3018,6 +3018,7 @@ to it.  The entry is allocated in the file scope memory region.
 #endif /* GNU_EXTENSIONS_ALLOWED */
 #if GNU_EXTENSIONS_ALLOWED || MICROSOFT_EXTENSIONS_ALLOWED
   rp->never_inline                = FALSE;
+  rp->nfcxx_unchecked             = FALSE;
   rp->is_pure                     = FALSE;
 #if GNU_NAKED_ATTRIBUTE_ALLOWED || MICROSOFT_EXTENSIONS_ALLOWED
   rp->is_naked                    = FALSE;
