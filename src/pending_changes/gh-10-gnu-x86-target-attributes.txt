@@ -1,0 +1,13 @@
+//allowed_words: bw immintrin
+[GH #10]
+GNU mode: GCC x86 target attribute names rejected and dropped from generated C
+
+In GNU mode, a "target" attribute or #pragma GCC target naming a GCC x86
+option that function multiversioning does not use, such as "lzcnt" or
+"avx512bw", was a discretionary error outside system headers.  These names
+are now accepted, and the C-generating back end now keeps the attribute so
+that the intrinsics used in the routine compile.  For example:
+
+  #include <immintrin.h>
+  __attribute__((target("lzcnt")))
+  unsigned f(unsigned x) { return _lzcnt_u32(x); }  // Previously an error.

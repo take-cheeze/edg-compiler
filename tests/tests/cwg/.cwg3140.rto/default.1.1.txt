@@ -1,0 +1,9 @@
+fe_only -DTEST_NUMBER=1 -A --c++26 Test_name.c
+"Test_name.c", line 13: error: expression must have a constant value
+    template for (auto x : a) {
+                           ^
+"Test_name.c", line 13: note: attempt to access run-time storage
+    template for (auto x : a) {
+                           ^
+
+1 error detected in the compilation of "Test_name.c".

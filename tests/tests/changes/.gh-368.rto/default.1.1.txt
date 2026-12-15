@@ -1,0 +1,113 @@
+fe_only -DTEST_NUMBER=1 --c++26 Test_name.c
+"Test_name.c", line 69: warning: statement is unreachable
+      return -1;
+      ^
+
+"Test_name.c", line 77: warning: statement is unreachable
+      return -2;
+      ^
+
+"Test_name.c", line 83: warning: statement is unreachable
+      return -1;
+      ^
+
+"Test_name.c", line 89: warning: statement is unreachable
+      return -1;
+      ^
+
+"Test_name.c", line 95: warning: statement is unreachable
+      return -1;
+      ^
+
+"Test_name.c", line 101: warning: statement is unreachable
+      return -1;
+      ^
+
+"Test_name.c", line 107: warning: statement is unreachable
+      return -2;
+      ^
+
+"Test_name.c", line 114: warning: statement is unreachable
+      return -1;
+      ^
+
+"Test_name.c", line 120: warning: statement is unreachable
+      return -2;
+      ^
+
+"Test_name.c", line 127: warning: statement is unreachable
+      return -1;
+      ^
+
+"Test_name.c", line 133: warning: statement is unreachable
+      return -1;
+      ^
+
+"Test_name.c", line 139: warning: statement is unreachable
+      return -2;
+      ^
+
+"Test_name.c", line 150: warning: statement is unreachable
+      return -1;
+      ^
+
+"Test_name.c", line 157: warning: statement is unreachable
+      return -1;
+      ^
+
+"Test_name.c", line 164: warning: statement is unreachable
+      return -2;
+      ^
+
+"Test_name.c", line 170: warning: statement is unreachable
+      return -2;
+      ^
+
+"Test_name.c", line 180: warning: statement is unreachable
+      return -2;
+      ^
+
+"Test_name.c", line 187: warning: statement is unreachable
+      return -1;
+      ^
+
+"Test_name.c", line 194: warning: statement is unreachable
+      return -1;
+      ^
+
+"Test_name.c", line 200: warning: statement is unreachable
+      return -1;
+      ^
+
+"Test_name.c", line 237: warning: statement is unreachable
+      return -1;
+      ^
+
+"Test_name.c", line 263: warning: statement is unreachable
+      return -1;
+      ^
+
+"Test_name.c", line 301: warning: statement is unreachable
+      return -1;
+      ^
+
+"Test_name.c", line 331: warning: statement is unreachable
+      return -1;
+      ^
+
+"Test_name.c", line 401: warning: statement is unreachable
+      return 0;
+      ^
+
+"Test_name.c", line 571: warning: structured binding "x" was declared but never referenced
+          auto [x, y, z] = a;
+                ^
+
+"Test_name.c", line 708: warning: statement is unreachable
+      return true;
+      ^
+
+"Test_name.c", line 817: warning: statement is unreachable
+      return 0;
+      ^
+

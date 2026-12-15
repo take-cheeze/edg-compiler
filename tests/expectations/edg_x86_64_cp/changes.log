@@ -1,0 +1,7 @@
+EDGcpfe12779.sft.cpp:fp:-DTEST_NUMBER=1:FAIL:[4.9] C11: _Alignof and _Alignas
+EDGcpfe13794.sft.cpp:fp:-DTEST_NUMBER=1:FAIL:[4.8] Microsoft compatibility: Parameter with array type in for-each loop
+EDGcpfe21685.sft.cpp:fp:-DTEST_NUMBER=1:FAIL:[6.0] C++-generating back end: Abort on malformed constructor template definition
+EDGcpfe21953.sft.cpp:fp:-DTEST_NUMBER=1:FAIL:[6.2] Abort on value-initialization of GNU vector type
+EDGcpfe24520.sft.cpp:fp:-DTEST_NUMBER=1:FAIL:[6.3] Microsoft compatibility: __restrict parameters
+EDGcpfe25938.sft.cpp:fp:-DTEST_NUMBER=1:FAIL:[6.5] C23: Implement typeof and typeof_unqual operators
+gh-368-gnu-cppbe.sft.cpp:cppbe:-DTEST_NUMBER=1:PASS:

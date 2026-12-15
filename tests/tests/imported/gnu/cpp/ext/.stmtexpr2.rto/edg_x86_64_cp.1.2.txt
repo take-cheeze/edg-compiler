@@ -1,0 +1,7 @@
+./a.out
+0 10 0x7fffffffd4c4 A::A(int)
+0 11 0x7fffffffd4c0 A::A(int)
+0 21 0x7fffffffd5f4 A::A(int)
+100 11 0x7fffffffd4c0 A::~A() noexcept
+100 10 0x7fffffffd4c4 A::~A() noexcept
+100 21 0x7fffffffd5f4 A::~A() noexcept

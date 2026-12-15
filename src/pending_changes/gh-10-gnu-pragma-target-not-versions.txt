@@ -1,0 +1,17 @@
+[GH #10]
+GNU C++ mode: Functions under #pragma GCC target made function versions
+
+In GNU C++ mode, a function declared while a #pragma GCC target was in
+effect was made a target-specific function version, so a special member
+function under the pragma, such as a compound assignment operator, was
+rejected with "target attribute on special function is not supported".  GCC
+only gives these functions the pragma's target options; it never makes them
+function versions.  For example:
+
+  #pragma GCC push_options
+  #pragma GCC target("sse4.2")
+  struct V {
+    int v;
+    V& operator*=(V o) { v *= o.v; return *this; }  // Previously an error.
+  };
+  #pragma GCC pop_options

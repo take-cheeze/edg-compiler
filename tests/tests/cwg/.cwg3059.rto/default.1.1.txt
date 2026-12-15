@@ -1,0 +1,17 @@
+fe_only -DTEST_NUMBER=1 -A -tused --c++26 Test_name.c
+"Test_name.c", line 9: error: expression must have a constant value
+      constexpr int x = [] {
+                        ^
+"Test_name.c", line 11: note: a rethrow ("throw;") is evaluated when no exception is being handled
+          throw;                  // error
+          ^
+
+"Test_name.c", line 9: warning: variable "x" was declared but never referenced
+      constexpr int x = [] {
+                    ^
+
+"Test_name.c", line 17: warning: variable "y" was declared but never referenced
+      constexpr int y = [] {
+                    ^
+
+1 error detected in the compilation of "Test_name.c".
