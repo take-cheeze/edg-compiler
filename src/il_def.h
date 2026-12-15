@@ -3032,6 +3032,7 @@ enum an_attribute_kind : a_byte {
 #endif /* GNU_NAKED_ATTRIBUTE_ALLOWED || MICROSOFT_EXTENSIONS_ALLOWED */
   ak_noinline,		/* "noinline" (gnu, ms). */
   ak_nfcxx_unchecked,	/* "unchecked" ([[nfcxx::unchecked]]). */
+  ak_nfcxx_external,	/* "external" ([[nfcxx::external]]). */
   ak_nothrow,		/* "nothrow" (gnu, ms). */
   ak_pure,		/* "pure" (gnu, ms). */
   ak_section,		/* "section" (gnu) or "allocate" (ms). */
@@ -12016,6 +12017,9 @@ typedef struct a_field {
 			     class A { union { int i, j; }; } x;
 			   the IL to represent the source construct "x.i" is
 			   "x.<anonymous-parent-object>.i". */
+  a_bit_field	nfcxx_external:1;
+			/* TRUE for a field marked [[nfcxx::external]]: the Path B borrow
+			   checker takes the pointers it holds as external memory. */
   a_bit_field	is_mutable:1;
 			/* TRUE if the "mutable" specifier appeared on the
 			   declaration of this nonstatic data member (C++

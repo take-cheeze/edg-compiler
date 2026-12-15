@@ -2797,6 +2797,7 @@ to it.
   fp->has_nonconstant_initializer = FALSE;
   fp->bit_size_constant_expr_in_local_expr_node_ref = FALSE;
   fp->has_no_unique_address_attribute = FALSE;
+  fp->nfcxx_external = FALSE;
   fp->is_optimized_empty_class = FALSE;
   fp->initializer          = NULL;
   fp->entities_defined_in_initializer = NULL;

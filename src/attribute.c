@@ -368,6 +368,7 @@ static constexpr an_attr_descr known_attr_table[] = {
   { "abi_tag", "?(sn+)", "gx(40800-)", ak_abi_tag },
   { "no_specializations", "?(sn)", "l+[clang](200000-)",ak_no_specializations},
   { "unchecked", "", "c+[nfcxx]", ak_nfcxx_unchecked },
+  { "external", "", "c+[nfcxx]", ak_nfcxx_external },
 #endif /* GNU_EXTENSIONS_ALLOWED */
 
 #if MICROSOFT_EXTENSIONS_ALLOWED
@@ -595,6 +596,7 @@ static an_attr_application_fn apply_naked_attr;
 #endif /* GNU_NAKED_ATTRIBUTE_ALLOWED || MICROSOFT_EXTENSIONS_ALLOWED */
 static an_attr_application_fn apply_noinline_attr;
 static an_attr_application_fn apply_nfcxx_unchecked_attr;
+static an_attr_application_fn apply_nfcxx_external_attr;
 static an_attr_application_fn apply_nothrow_attr;
 static an_attr_application_fn apply_pure_attr;
 static an_attr_application_fn apply_section_attr;
@@ -739,6 +741,7 @@ STATIC_THREAD an_attr_appl_descr known_attr_appl_table[(int)ak_last+1] = {
 #endif /* GNU_NAKED_ATTRIBUTE_ALLOWED || MICROSOFT_EXTENSIONS_ALLOWED */
   { ak_noinline, "t|p|r|v|d", apply_noinline_attr },
   { ak_nfcxx_unchecked, "r", apply_nfcxx_unchecked_attr },
+  { ak_nfcxx_external, "d:-b!", apply_nfcxx_external_attr },
   { ak_nothrow, "t|r|v|d", apply_nothrow_attr },
   { ak_pure, "r|Wv", apply_pure_attr },
   { ak_section, "r|v:-a!", apply_section_attr },
@@ -916,6 +919,7 @@ STATIC_THREAD an_attr_corresp_descr attr_corresp_table[] = {
   { ak_deprecated, af_last, iek_last, ACF_MATCH_OPTIONAL, NO_CHECKING_FN },
   { ak_maybe_unused, af_last, iek_last, ACF_MATCH_OPTIONAL, NO_CHECKING_FN },
   { ak_nfcxx_unchecked, af_last, iek_last, ACF_MATCH_OPTIONAL, NO_CHECKING_FN },
+  { ak_nfcxx_external, af_last, iek_last, ACF_MATCH_OPTIONAL, NO_CHECKING_FN },
 #if GNU_EXTENSIONS_ALLOWED || MICROSOFT_EXTENSIONS_ALLOWED
   { ak_noinline, af_last, iek_last, ACF_MATCH_OPTIONAL, NO_CHECKING_FN },
   { ak_nothrow, af_last, iek_last, ACF_MATCH_OPTIONAL, NO_CHECKING_FN },
@@ -6113,6 +6117,21 @@ static char* apply_nfcxx_unchecked_attr(an_attribute_ptr  ap,
   }  /* if */
   return entity;
 }  /* apply_nfcxx_unchecked_attr */
+
+/*
+The given entity must be a nonstatic data member.  Apply the nfcxx "external"
+attribute ([[nfcxx::external]]) to it: the Path B borrow checker takes a
+pointer loaded from it as external memory, and requires every pointer stored
+into it to be external memory.
+*/
+static char* apply_nfcxx_external_attr(ARG_UNUSED an_attribute_ptr ap,
+                                       char                        *entity,
+                                       an_il_entry_kind            entity_kind)
+{
+  check_assertion(entity_kind == iek_field);
+  ((a_field_ptr)entity)->nfcxx_external = TRUE;
+  return entity;
+}  /* apply_nfcxx_external_attr */
 
 static char* apply_noinline_attr(an_attribute_ptr  ap,
                                  char              *entity,
