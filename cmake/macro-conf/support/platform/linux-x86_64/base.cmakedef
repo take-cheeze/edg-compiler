@@ -36,3 +36,7 @@ TARGET_CONFIGURATION_6=linux_riscv64
 # Import the named linux_riscv32 target as target configuration #7
 import <support/target/linux_riscv32/base>
 TARGET_CONFIGURATION_7=linux_riscv32
+
+# Bare-metal C-SKY (ABI v2, CK803, soft float) with newlib, as csky-elf-gcc lays it out
+import <support/target/linux_csky/base>
+TARGET_CONFIGURATION_8=linux_csky
