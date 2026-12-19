@@ -6283,6 +6283,8 @@ Display the indicated attribute entry.
     case ak_hiding:              kind_name = "hiding";              break;
     case ak_known_semantics:     kind_name = "known_semantics";     break;
     case ak_noreturn:            kind_name = "noreturn";            break;
+    case ak_nfcxx_unchecked:     kind_name = "nfcxx::unchecked";    break;
+    case ak_nfcxx_external:      kind_name = "nfcxx::external";     break;
     case ak_override:            kind_name = "override";            break;
     case ak_nodiscard:           kind_name = "nodiscard";           break;
     case ak_maybe_unused:        kind_name = "maybe_unused";        break;
