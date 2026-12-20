@@ -1721,6 +1721,9 @@ extern int32_t find_target_configuration(a_const_char *config);
 
 extern void set_target_configuration(int32_t target_index);
 
+/* Whether the target configuration in use is linux_csky */
+extern a_boolean target_is_csky(void);
+
 #if DUMP_CONFIG_ENABLED
 extern void dump_target_configurations(void);
 
