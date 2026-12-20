@@ -173,6 +173,22 @@ STATIC_THREAD size_t
                 regmap_size;
 
 
+#if GNU_X86_ASM_EXTENSIONS_ALLOWED
+static a_named_register csky_register(a_const_char *name)
+/*
+The register a C-SKY clobber names that the x86 names have no entry for:
+r0 to r7 and lr (r15).  anr_invalid for any other name.
+*/
+{
+  if (name[0] == 'r' && name[1] >= '0' && name[1] <= '7' && name[2] == '\0') {
+    return (a_named_register)((int)anr_csky_r0 + (name[1] - '0'));
+  }  /* if */
+  if (strcmp(name, "lr") == 0) return (a_named_register)anr_r15;
+  return (a_named_register)anr_invalid;
+}  /* csky_register */
+#endif /* GNU_X86_ASM_EXTENSIONS_ALLOWED */
+
+
 a_named_register name_to_register(a_const_char  *name)
 /*
 Given the user-specified name of a register as a string, return
@@ -931,6 +947,9 @@ even if they are invalid.
           }  /* if */
         } else if (c->kind == single_register_constraints[i].cons) {
           r = single_register_constraints[i].reg;
+          /* On C-SKY "a" is any of r0 to r7 and "b" is r1: neither names a
+             register that a second operand may not ask for. */
+          if (target_is_csky()) continue;
 #if ACCEPT_UNRECOGNIZED_GNU_ASM_OPERANDS
           /* Ignore entries for unrecognized registers. */
           if (r == (a_named_register)anr_unrecognized) continue;
@@ -1218,7 +1237,12 @@ get_token_with_colon_separation for a description of seen_tok_colon_colon.
         pos_warning(ec_cc_clobber_ignored, &error_position);
         goto skip_item;
       } else {
-        reg = name_to_register(name);
+#if GNU_X86_ASM_EXTENSIONS_ALLOWED
+        reg = target_is_csky() ? csky_register(name)
+                               : (a_named_register)anr_invalid;
+        if (reg == (a_named_register)anr_invalid)
+#endif /* GNU_X86_ASM_EXTENSIONS_ALLOWED */
+          reg = name_to_register(name);
       }  /* if */
       if (reg == (a_named_register)anr_invalid) {
         pos_st_error(ec_bad_reg_name, &pos_curr_token, name);
@@ -1364,6 +1388,13 @@ extended asm statements.
   for (i = 1; i < (int)anr_last; i++) { /*lint !e681*/
     regmap[i-1].name = named_register_names[i];
     regmap[i-1].reg = (a_named_register)i;
+#if GNU_X86_ASM_EXTENSIONS_ALLOWED
+    /* C-SKY's names are found only for that target (csky_register): here
+       they would make x86 accept them.  No name a program writes matches. */
+    if (i >= (int)anr_csky_r0 && i <= (int)anr_csky_r7) {
+      regmap[i-1].name = "<csky>";
+    }  /* if */
+#endif /* GNU_X86_ASM_EXTENSIONS_ALLOWED */
   }  /* for */
   /* Copy the extra register information. */
   (void)memcpy((char*)&regmap[(int)anr_last-1], (char*)extra_reg_names,

@@ -6126,6 +6126,11 @@ enum a_named_register : a_byte {
   anr_20,                             /* used to represent numeric register
                                          names that do not map on actual
                                          registers. */
+  anr_csky_r0, anr_csky_r1, anr_csky_r2, anr_csky_r3,
+  anr_csky_r4, anr_csky_r5, anr_csky_r6, anr_csky_r7,
+                                      /* C-SKY's low registers, which only a
+                                         linux_csky target names (r8 to r15
+                                         are the x86-64 entries above) */
 #endif /* GNU_X86_ASM_EXTENSIONS_ALLOWED */
 #if ACCEPT_UNRECOGNIZED_GNU_ASM_OPERANDS
   anr_unrecognized,		      /* used to represent an unrecognized
@@ -6201,6 +6206,14 @@ EXTERN_CONSTINIT_ARRAY(a_const_char*, named_register_names, anr_last + 1)
   /* anr_18 */      "18",
   /* anr_19 */      "19",
   /* anr_20 */      "20",
+  /* anr_csky_r0 */ "r0",
+  /* anr_csky_r1 */ "r1",
+  /* anr_csky_r2 */ "r2",
+  /* anr_csky_r3 */ "r3",
+  /* anr_csky_r4 */ "r4",
+  /* anr_csky_r5 */ "r5",
+  /* anr_csky_r6 */ "r6",
+  /* anr_csky_r7 */ "r7",
 #endif /* GNU_X86_ASM_EXTENSIONS_ALLOWED */
 #if ACCEPT_UNRECOGNIZED_GNU_ASM_OPERANDS
   /* anr_unrecognized */

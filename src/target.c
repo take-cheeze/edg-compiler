@@ -284,6 +284,21 @@ has been specified.
 }  /* find_target_configuration */
 
 
+a_boolean target_is_csky(void)
+/*
+Whether the target configuration in use is linux_csky (C-SKY's register
+names and constraint letters in extended asm).
+*/
+{
+  int32_t index = target_configuration_index;
+
+  return index != NO_TARGET_CONFIG && index >= 0 &&
+         index < NUM_TARGET_CONFIGURATIONS &&
+         target_configurations[index].name != NULL &&
+         strcmp(target_configurations[index].name, "linux_csky") == 0;
+}  /* target_is_csky */
+
+
 void set_target_configuration(int32_t target_index)
 /*
 Called to set target-specific global variables to the values indicated by
