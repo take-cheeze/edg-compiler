@@ -119,8 +119,17 @@ BEGIN_EDG_NAMESPACE  /* Conditionally open the "edg" namespace. */
 #endif /* TARGET_CONFIGURATION_8 */
 
 #ifdef TARGET_CONFIGURATION_9
- #error Need to add additional TARGET_CONFIGURATION_X entries
+#define TARGET_CONFIGURATION TARGET_CONFIGURATION_9
+END_EDG_NAMESPACE  /* Conditionally close the "edg" namespace. */
+/*lint -e451*/
+#include "target_cfg.h"
+/*lint +e451*/
+BEGIN_EDG_NAMESPACE  /* Conditionally open the "edg" namespace. */
 #endif /* TARGET_CONFIGURATION_9 */
+
+#ifdef TARGET_CONFIGURATION_10
+ #error Need to add additional TARGET_CONFIGURATION_X entries
+#endif /* TARGET_CONFIGURATION_10 */
 
 /*
 This structure is used to associate a target configuration name with routines
@@ -212,6 +221,9 @@ STATIC_THREAD a_target_configuration target_configurations[] = {
 #ifdef TARGET_CONFIGURATION_8
   DEFINE_TARGET_CONFIGURATION(TARGET_CONFIGURATION_8),
 #endif /* defined(TARGET_CONFIGURATION_8) */
+#ifdef TARGET_CONFIGURATION_9
+  DEFINE_TARGET_CONFIGURATION(TARGET_CONFIGURATION_9),
+#endif /* defined(TARGET_CONFIGURATION_9) */
   /* More can be added if needed (ensure target_cfg.h is included above). */
 };
 

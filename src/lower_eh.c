@@ -970,6 +970,20 @@ Return a pointer-to-const typeinfo (tik_implementation) type.
 
 #endif /* DO_FULL_PORTABLE_EH_LOWERING || !IA64_ABI */
 
+#if IA64_ABI
+
+static an_integer_kind offset_flags_int_kind(void)
+/*
+Return the integer kind of the offset_flags field of a base_class_spec: long,
+or long long when long is narrower than a pointer (LLP64).
+*/
+{
+  return (an_integer_kind)(targ_sizeof_long < targ_sizeof_pointer ?
+                                                       ik_long_long : ik_long);
+}  /* offset_flags_int_kind */
+
+#endif /* IA64_ABI */
+
 static a_type_ptr make_base_class_spec_type(void)
 /*
 Make the base_class_spec struct type (used to represent a base class
@@ -1022,9 +1036,10 @@ and return a pointer to it.  Its definition is
                                                             (a_type_ptr)NULL),
                                          TQ_CONST)),
                        base_class_spec_type, &last_field);
-    /* field: long offset_flags */
+    /* field: long offset_flags (long long on an LLP64 target, as in
+       libstdc++'s <cxxabi.h>). */
     make_lowered_field("offset_flags", 
-                       integer_type((an_integer_kind)ik_long),
+                       integer_type(offset_flags_int_kind()),
                        base_class_spec_type, &last_field);
 #endif /* IA64_ABI */
     finish_class_type(base_class_spec_type);
@@ -1944,7 +1959,7 @@ typeinfo variable in a COMDAT group.
               set_integer_constant(offset_con,
                                    ((offset << 8) |
                                     (a_host_large_integer)base_flags_value),
-                                   ik_long);
+                                   offset_flags_int_kind());
               /* Initialize the array entry. */
               base_con->next = offset_con;
               base_info_con = alloc_constant(

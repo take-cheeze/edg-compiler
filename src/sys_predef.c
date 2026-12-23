@@ -1032,8 +1032,34 @@ Parse the specified type if it has not been parsed yet.
 
   check_assertion(type_index < (unsigned short)bfti_last);
   if (tp == NULL) {
-    tp = builtin_function_type(builtin_type_strings[type_index],
-                               &pos_curr_token);
+    a_builtin_type_string type_string = builtin_type_strings[type_index];
+    char                  llp64_type_string[256];
+
+    /* nfcxx: the 8-byte __atomic_* and __sync_* functions of a 64-bit target
+       are declared with "unsigned long", which has 4 bytes on an LLP64 target
+       (mingw64): GCC uses "unsigned long long" there.  They are the only GNU
+       builtins with both "unsigned long" and "volatile void*". */
+    if (target_is_64_bits() && targ_sizeof_long == 4 &&
+        strstr(type_string, "volatile void*") != NULL &&
+        strstr(type_string, "unsigned long") != NULL &&
+        strstr(type_string, "long long") == NULL) {
+      static const char  narrow[] = "unsigned long";
+      a_const_char       *from = type_string, *match;
+      size_t             len = 0;
+      while ((match = strstr(from, narrow)) != NULL) {
+        size_t  prefix_len = (size_t)(match - from) + (sizeof(narrow) - 1);
+        check_assertion(len + prefix_len + 5 < sizeof(llp64_type_string));
+        memcpy(llp64_type_string + len, from, prefix_len);
+        len += prefix_len;
+        memcpy(llp64_type_string + len, " long", 5);
+        len += 5;
+        from += prefix_len;
+      }  /* while */
+      check_assertion(len + strlen(from) < sizeof(llp64_type_string));
+      strcpy(llp64_type_string + len, from);
+      type_string = llp64_type_string;
+    }  /* if */
+    tp = builtin_function_type(type_string, &pos_curr_token);
     builtin_type_table->map(type_index + 1, tp);
   }  /* if */
   check_assertion(tp != NULL && !is_error_type(tp));
@@ -1991,7 +2017,9 @@ instead of being mapped on an actual header file.
     if (target_is_arm_based() && !ms_compat) {
       /* The ARM __builtin_va_list type is struct __va_list. */
       tp = make_va_list_tag_type();
-    } else if (target_is_x86_based() && target_is_64_bits() && !ms_compat) {
+    } else if (target_is_x86_based() && target_is_64_bits() && !ms_compat &&
+               targ_sizeof_long != 4) {
+      /* nfcxx: an LLP64 x86-64 target (mingw64: MinGW-w64's gcc on Windows x64) has the Windows va_list, char* (below). */
       /* The x86-64 __builtin_va_list type is defined as follows:
            struct __va_list_tag {
              unsigned int  gp_offset;
@@ -3368,7 +3396,10 @@ Define system-specific predefined macros and builtin #assert predicates
   /* The Linux predefined macros describe the target, so they are skipped when the target is macOS. The cross
      configuration (NFCXX_TARGET_APPLE, set in build/cross-macos.env only) builds a front end on a Linux host for a
      macOS target, whose libc++ must not take the glibc branch. Native Linux builds leave the variable unset. */
-  if (getenv("NFCXX_TARGET_APPLE") == NULL)
+  /* nfcxx: nor when the target is MinGW-w64 (--target mingw64, Windows x64): its table, lib_mingw64/predefined_macros.txt, is
+     MinGW gcc's own (scripts/win-predef.rb), with __x86_64__ and the rest, and no __linux__ / __unix__. */
+  if (getenv("NFCXX_TARGET_APPLE") == NULL &&
+      !(auxiliary_info_dir_name != NULL && strstr(auxiliary_info_dir_name, "_mingw64") != NULL))
     enter_linux_predefined_macros();
 #else /* !defined(__linux__) */
 #ifdef __sparc

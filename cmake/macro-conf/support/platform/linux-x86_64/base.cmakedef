@@ -40,3 +40,7 @@ TARGET_CONFIGURATION_7=linux_riscv32
 # Bare-metal C-SKY (ABI v2, CK803, soft float) with newlib, as csky-elf-gcc lays it out
 import <support/target/linux_csky/base>
 TARGET_CONFIGURATION_8=linux_csky
+
+# nfcxx: import the named mingw64 target (MinGW-w64 x86-64) as target configuration #9
+import <support/target/mingw64/base>
+TARGET_CONFIGURATION_9=mingw64
