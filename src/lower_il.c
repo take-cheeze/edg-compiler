@@ -18457,7 +18457,8 @@ there are no statements on the list.
        again; when not lowering VLAs, new statements are also inserted before
        stmk_vla_decl statements). */
     statement_next = statement->next;
-    if (statement->kind == stmk_for &&
+    if ((statement->kind == stmk_for ||
+         statement->kind == stmk_range_based_for) &&
         statement_next != NULL && is_break_label_stmt(statement_next)) {
       /* A break label is really part of the preceding statement. */
       statement_next = statement_next->next;
@@ -20185,11 +20186,15 @@ Notes:
   - The blocks listed above don't exist in the un-lowered IL -- they are
     created here to match the range_based_for_scope and iterator_scope in the
     range-based-for IL.
+  - If the statement has an associated "break" label, the label is moved into
+    the outermost block (after the lowered "for" loop) and lowered here, so
+    that a "break" executes the destructions at the end of that block.
 */
 {
   a_range_based_for_loop_ptr rbflp =
                             statement->variant.range_based_for_loop.extra_info;
   a_statement_ptr    range_based_for_stmt = statement;
+  a_statement_ptr    break_label_stmt = NULL;
   a_statement_ptr    outer_block, inner_block;
   a_statement_ptr    sub_statement =
                              statement->variant.range_based_for_loop.statement;
@@ -20210,11 +20215,23 @@ Notes:
      range_based_for scope to that block.  Any pragmas attached to the
      range-based-for statement (e.g., a "#pragma GCC unroll") stay with the
      statement, which becomes the lowered "for" loop. */
+  if (statement->next != NULL && is_break_label_stmt(statement->next)) {
+    /* Disconnect the break label so we can reconnect it after moving the
+       associated range-based-for statement below. */
+    break_label_stmt = statement->next;
+    statement->next = break_label_stmt->next;
+    break_label_stmt->next = NULL;
+  }  /* if */
   outer_block = range_based_for_stmt;
   turn_statement_into_block_transferring_pragma(range_based_for_stmt,
                                                 &outer_insert_location,
                                                 &range_based_for_stmt,
                                                 curr_context->scope);
+  if (break_label_stmt != NULL) {
+    /* Re-attach the break label after the "for" statement entry. */
+    check_assertion(range_based_for_stmt->next == NULL);
+    range_based_for_stmt->next = break_label_stmt;
+  }  /* if */
   outer_block->variant.block.extra_info->assoc_scope = range_based_for_scope;
   range_based_for_scope->assoc_block = outer_block;
   if (range_based_for_scope->lifetime != NULL) {
@@ -20284,13 +20301,19 @@ Notes:
   set_expr_result_not_used(incr_call_expr);
   /* Perform cleanup for the outer scope. */
   if (range_based_for_scope->lifetime != NULL) {
-    /* Insert any needed destructions after the lowered for loop. */
-    set_insert_location(range_based_for_stmt, &outer_insert_location);
+    /* Insert any needed destructions after the lowered for loop (and after
+       its break label, if there is one). */
+    set_insert_location(break_label_stmt != NULL ? break_label_stmt :
+                                                   range_based_for_stmt,
+                        &outer_insert_location);
     gen_cleanup_actions(range_based_for_scope->lifetime,
                         &outer_insert_location);
   }  /* if */
   /* Pop the context pushed for the outer scope. */
   pop_context();
+  if (break_label_stmt != NULL) {
+    lower_statement(break_label_stmt);
+  }  /* if */
 }  /* lower_range_based_for_statement */
 
 
