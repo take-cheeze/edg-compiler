@@ -2399,6 +2399,50 @@ the position of the first reference is recorded.
 }  /* record_first_use_if_template */
 
 
+int amp_caller_restriction(void)
+/*
+C++ AMP: the AMPR_ bits that a callee has to have here: those of the function
+around the current position, or restrict(cpu) outside one.
+*/
+{
+  a_routine_ptr rp = NULL;
+
+  if (depth_innermost_function_scope != NO_SCOPE_DEPTH) {
+    rp = scope_stack[depth_innermost_function_scope].assoc_routine;
+  }  /* if */
+  if (rp == NULL || skip_typerefs(rp->type)->kind != (a_type_kind)tk_routine) {
+    return AMPR_CPU;
+  }  /* if */
+  return amp_restriction_mask(skip_typerefs(rp->type)
+                                             ->variant.routine.extra_info);
+}  /* amp_caller_restriction */
+
+
+static void check_amp_call(a_symbol_ptr      sym_ptr,
+                           a_source_position *source_position)
+/*
+C++ AMP: diagnose a use of a function that does not run everywhere the caller
+does.  Uses in system headers (<amp.h> calling the kernel), of functions from
+them, and of compiler-generated or defaulted functions are not restricted.
+*/
+{
+  a_routine_ptr rp = sym_ptr->variant.routine.ptr;
+  a_type_ptr    rtp = skip_typerefs(rp->type);
+  int           need;
+
+  if (rtp->kind != (a_type_kind)tk_routine || rp->compiler_generated ||
+      rp->is_defaulted || sym_ptr->decl_position.seq == 0 ||
+      seq_is_in_system_header(sym_ptr->decl_position.seq) ||
+      seq_is_in_system_header(source_position->seq)) {
+    return;
+  }  /* if */
+  need = amp_caller_restriction();
+  if ((amp_restriction_mask(rtp->variant.routine.extra_info) & need) != need) {
+    pos_sy_error(ec_amp_restriction_call, source_position, sym_ptr);
+  }  /* if */
+}  /* check_amp_call */
+
+
 void record_symbol_reference_full(a_symbol_reference_kind kind,
                                   a_symbol_ptr            sym_ptr,
                                   a_source_position       *source_position,
@@ -2770,6 +2814,9 @@ check_label_decl_seq:
   if (is_simple_function_symbol(sym_ptr)) {
     (void)check_use_of_deleted_function(sym_ptr, /*elided_ref=*/FALSE,
                                         source_position);
+    if (cppamp_enabled && (kind & SRK_REFERENCE) != 0) {
+      check_amp_call(sym_ptr, source_position);
+    }  /* if */
     if (sym_ptr->variant.routine.pending_mapped_exc_spec) {
       /* The routine has an exception specification that has not been parsed
          yet, and the associated context has been recorded in a map (see

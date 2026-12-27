@@ -1726,6 +1726,7 @@ process_option()
          --nonconst_ref_anachronism | \
          --no_nonconst_ref_anachronism | \
 	 --no_preproc_only | \
+         --cppamp | \
          --rtti | \
          --no_rtti | \
          --building_runtime | \

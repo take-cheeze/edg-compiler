@@ -498,6 +498,8 @@ Initialize the option information table.
                          "constexpr_diag_error", '\0',
                          /*value=*/TRUE, /*arg_required=*/TRUE,
                          pchek_command_line);
+  add_option_description(optk_cppamp, "cppamp", '\0', /*value=*/TRUE,
+                         /*arg_required=*/FALSE, pchek_none);
   add_option_description(optk_display_error_number, "display_error_number",
                          '\0', /*value=*/TRUE, /*arg_required=*/FALSE,
                          pchek_none);
@@ -11132,6 +11134,9 @@ Process the arguments on the command line that invoked the compiler.
            of __builtin_constexpr_diag produce with a given tag.  The option
            argument contains a comma-separated list of tags. */
         process_constexpr_diag_override_option(kind, opt_arg);
+        break;
+      case optk_cppamp:
+        cppamp_enabled = TRUE;
         break;
       case optk_display_error_number:
         /* Enable or disable display of error number in diagnostic messages. */

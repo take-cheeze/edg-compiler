@@ -342,6 +342,7 @@ enum an_option_kind {
   optk_fixed_address_for_mmap,
 #endif /* USE_FIXED_ADDRESS_FOR_MMAP */
   optk_unrestricted_unions,
+  optk_cppamp,
   optk_max_depth_constexpr_call,
   optk_max_cost_constexpr_call,
   optk_delegating_constructors,
@@ -2335,6 +2336,9 @@ EXTERN_THREAD a_boolean
 
 EXTERN_THREAD a_boolean
 		stdc_zero_in_system_headers;
+EXTERN a_boolean
+		cppamp_enabled /* = FALSE */;
+			/* TRUE for --cppamp: C++ AMP's restrict(...). */
 			/* TRUE if __STDC__ should be 0 while
 			   processing system headers and 1 otherwise. */
 

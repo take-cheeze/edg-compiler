@@ -7586,6 +7586,14 @@ typedef struct a_routine_type_supplement {
 			/* Used for nonstatic member functions: The
 			   ref-qualification of the member function type.
 			   (See a_ref_qualifier_kind above for details.) */
+  a_bit_field	amp_restriction:2;
+			/* C++ AMP's restrict(...) specifier (--cppamp): the
+			   AMPR_ bits, or zero when there is none, which means
+			   restrict(cpu).  See amp_restriction_mask. */
+#define AMPR_CPU 1
+#define AMPR_AMP 2
+#define amp_restriction_mask(rtsp) \
+  ((rtsp)->amp_restriction == 0 ? AMPR_CPU : (int)(rtsp)->amp_restriction)
   a_bit_field	does_not_return:1;
 			/* TRUE if this is the type of function that is known
 			   not to return normally (it can still "return" via an

@@ -11718,7 +11718,8 @@ When templates_only is TRUE, only function templates members are considered.
       /* No match is possible.  Don't bother calling types_are_compatible. */
       continue;
     }  /* if */
-    if (new_rts->ref_qualifiers != orig_rts->ref_qualifiers) {
+    if (new_rts->ref_qualifiers != orig_rts->ref_qualifiers ||
+        amp_restriction_mask(new_rts) != amp_restriction_mask(orig_rts)) {
       /* If ref-qualification differs, no match is possible. */
       continue;
     }  /* if */
@@ -17612,6 +17613,9 @@ The nesting depth of the parameters is ignored for this compatibility checking.
          rtsp1->ref_qualifiers != rtsp2->ref_qualifiers)) {
       result = FALSE;
     }  /* if */
+    if (amp_restriction_mask(rtsp1) != amp_restriction_mask(rtsp2)) {
+      result = FALSE;
+    }  /* if */
   }  /* if */
   /* Restore the original depths if needed. */
   if (restore_tnd1) {
@@ -18076,6 +18080,21 @@ decl_member_function_template.
 #endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
     check_assertion(dps->type->kind == (a_type_kind)tk_routine);
     dps->type->variant.routine.extra_info->assoc_routine_is_lambda_body = TRUE;
+    if (cppamp_enabled &&
+        dps->type->variant.routine.extra_info->amp_restriction == 0) {
+      /* C++ AMP: a lambda without restrict(...) has the restrictions of the
+         function around it. */
+      a_scope_depth d;
+      for (d = depth_scope_stack; d >= 0; d--) {
+        if (scope_stack[d].kind == (a_scope_kind)sck_function &&
+            scope_stack[d].assoc_routine != NULL) {
+          dps->type->variant.routine.extra_info->amp_restriction =
+                 skip_typerefs(scope_stack[d].assoc_routine->type)
+                               ->variant.routine.extra_info->amp_restriction;
+          break;
+        }  /* if */
+      }  /* for */
+    }  /* if */
     func_info->is_inline = TRUE;
     func_info->is_definition = TRUE;
     make_opname_locator((an_opname_kind)onk_function_call, &loc,

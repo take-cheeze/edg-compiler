@@ -24,6 +24,7 @@ overload.c -- Expression processing overload resolution.
 
 #include "trans_corresp.h"
 #include "func_def.h"
+#include "symbol_ref.h"
 #include "decl_inits.h"
 #include "interpret.h"
 
@@ -9132,6 +9133,36 @@ is a constructor.
 
 #endif /* MICROSOFT_EXTENSIONS_ALLOWED */
 
+static int compare_amp_restrictions(a_candidate_function_ptr cfp1,
+                                    a_candidate_function_ptr cfp2)
+/*
+C++ AMP: return +1 if only cfp1 runs everywhere the caller does, -1 if only
+cfp2 does, and 0 otherwise.
+*/
+{
+  a_symbol_ptr csym1 = cfp1->function_symbol, csym2 = cfp2->function_symbol;
+  int          need = amp_caller_restriction();
+  a_boolean    covers1, covers2;
+
+  if (csym1 == NULL || csym2 == NULL) return 0;
+  {
+    a_type_ptr rtp1 =
+              skip_typerefs(func_sym_routine(fundamental_symbol_of(csym1))->type);
+    a_type_ptr rtp2 =
+              skip_typerefs(func_sym_routine(fundamental_symbol_of(csym2))->type);
+    if (rtp1->kind != (a_type_kind)tk_routine ||
+        rtp2->kind != (a_type_kind)tk_routine) {
+      return 0;
+    }  /* if */
+    covers1 = (amp_restriction_mask(rtp1->variant.routine.extra_info) & need)
+                                                                      == need;
+    covers2 = (amp_restriction_mask(rtp2->variant.routine.extra_info) & need)
+                                                                      == need;
+  }
+  return covers1 == covers2 ? 0 : covers1 ? 1 : -1;
+}  /* compare_amp_restrictions */
+
+
 static int compare_enable_if_attributes(a_candidate_function_ptr cfp1,
                                         a_candidate_function_ptr cfp2)
 /*
@@ -9690,6 +9721,9 @@ other.  Return
     /* A conversion function of a managed class wins over a constructor. */
     cmp = -1;
 #endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+  } else if (cppamp_enabled &&
+             (cmp = compare_amp_restrictions(cfp1, cfp2)) != 0) {
+    /* C++ AMP: the functions differ in their restrictions. */
   } else if ((cmp = compare_enable_if_attributes(cfp1, cfp2)) != 0) {
     /* Clang's enable_if attributes can distinguish candidates. */
   } else if ((cmp = compare_pass_object_size_attributes(cfp1, cfp2)) != 0) {

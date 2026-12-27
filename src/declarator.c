@@ -1781,6 +1781,50 @@ specification to parse; otherwise, use the specification recorded in rp->type.
 }  /* delayed_scan_of_exception_spec */
 
 
+static a_boolean curr_token_is_identifier(a_const_char *name)
+{
+  return curr_token == tok_identifier &&
+         strcmp(locator_for_curr_id.symbol_header->identifier, name) == 0;
+}  /* curr_token_is_identifier */
+
+
+static void scan_amp_restriction(a_decl_parse_state            *state,
+                                 a_routine_type_supplement_ptr rtsp)
+/*
+Scan C++ AMP restriction specifiers, "restrict(amp)", "restrict(cpu)" or
+"restrict(cpu, amp)", at the end of a function declarator.
+*/
+{
+  int bits = 0;
+
+  while (curr_token_is_identifier("restrict")) {
+    get_token();
+    if (curr_token != tok_lparen) {
+      pos_error(ec_amp_restriction_syntax, &pos_curr_token);
+      break;
+    }  /* if */
+    do {
+      get_token();
+      if (curr_token_is_identifier("cpu")) {
+        bits |= AMPR_CPU;
+      } else if (curr_token_is_identifier("amp")) {
+        bits |= AMPR_AMP;
+      } else {
+        pos_error(ec_amp_restriction_syntax, &pos_curr_token);
+        break;
+      }  /* if */
+      get_token();
+    } while (curr_token == tok_comma);
+    if (curr_token != tok_rparen) {
+      pos_error(ec_amp_restriction_syntax, &pos_curr_token);
+      break;
+    }  /* if */
+    get_token();
+  }  /* while */
+  rtsp->amp_restriction = bits;
+}  /* scan_amp_restriction */
+
+
 static an_exception_specification_ptr scan_exception_specification(
                                   a_decl_parse_state  *dps,
                                   a_func_info_block   *func_info,
@@ -2933,6 +2977,7 @@ this is a helper function.
       }  /* if */
     }  /* if */
   }  /* if */
+  if (cppamp_enabled) scan_amp_restriction(state, rtsp);
   esp = scan_exception_specification(state, func_info,
                                      !disallow_exception_spec, top_level);
   check_assertion(esp == NULL || !esp->indeterminate);

@@ -11007,7 +11007,10 @@ of the entity being declared by the identifier.
                occurs with mismatched enable_if attributes. */
             a_requires_clause_ptr  old_trcp = esdp->variant.routine.ptr
                                                   ->trailing_requires_clause;
-            if ((old_trcp == trcp ||
+            if ((amp_restriction_mask(rout_type->variant.routine.extra_info) &
+                 amp_restriction_mask(other_type->variant.routine.extra_info))
+                    != 0 &&  /* C++ AMP overloads on disjoint restrictions */
+                (old_trcp == trcp ||
                  equiv_requires_clauses(old_trcp, trcp)) &&
                 (!(rout_type->variant.routine.extra_info
                                                  ->has_enable_if_attribute ||

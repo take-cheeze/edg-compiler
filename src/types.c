@@ -1298,7 +1298,8 @@ this_qualifiers, or ref_qualifiers.
     rtsp = tp->variant.routine.extra_info;
     if (rtsp->qualifiers != TQ_NONE ||
         rtsp->this_qualifiers != TQ_NONE ||
-        rtsp->ref_qualifiers != (a_ref_qualifier_kind)rqk_default) {
+        rtsp->ref_qualifiers != (a_ref_qualifier_kind)rqk_default ||
+        amp_restriction_mask(rtsp) != AMPR_CPU) {
       result = TRUE;
     }  /* if */
   }  /* if */
@@ -8275,7 +8276,8 @@ check_typerefs:
                       rtsp1->qualifiers == rtsp2->qualifiers &&
                       identical_types(this1, this2);
           }  /* if */
-          if (rtsp1->ref_qualifiers != rtsp2->ref_qualifiers) {
+          if (rtsp1->ref_qualifiers != rtsp2->ref_qualifiers ||
+              amp_restriction_mask(rtsp1) != amp_restriction_mask(rtsp2)) {
             /* If ref-qualifiers don't match, the types don't match. */
             this_class_matches = FALSE;
           }  /* if */
@@ -9691,6 +9693,7 @@ check_typerefs:
                 param_types_are_compatible_full(type_1, type_2, flags,
                                                 diffs) &&
                 rtsp1->ref_qualifiers == rtsp2->ref_qualifiers &&
+                amp_restriction_mask(rtsp1) == amp_restriction_mask(rtsp2) &&
                 ((flags & TCF_IGNORE_THIS_CLASS_TYPE) ||
                  (rtsp1->qualifiers == rtsp2->qualifiers &&
                   ((rtsp1->this_class == NULL) ?
@@ -12486,7 +12489,8 @@ Cfront mode.
   } else {
     a_type_qualifier_set  qualifiers_1 = rtsp_1->qualifiers,
                           qualifiers_2 = rtsp_2->qualifiers;
-    if (rtsp_1->ref_qualifiers != rtsp_2->ref_qualifiers) {
+    if (rtsp_1->ref_qualifiers != rtsp_2->ref_qualifiers ||
+        amp_restriction_mask(rtsp_1) != amp_restriction_mask(rtsp_2)) {
       /* C++11 ref-qualifiers do not match; so the types don't correspond. */
       /* correspond = FALSE;  -- already set. */
     } else if (!any_cfront_mode()) {
@@ -15425,6 +15429,7 @@ make_new_comp_type:
       rtsp->qualifiers = rtsp1->qualifiers;
       rtsp->this_qualifiers = rtsp1->this_qualifiers;
       rtsp->ref_qualifiers = rtsp1->ref_qualifiers;
+      rtsp->amp_restriction = rtsp1->amp_restriction;
       /* If the two exception specifications are not identical, it is
          because of an error that will already have been reported. */
       if (rtsp1->exception_specification != NULL) {
@@ -15832,6 +15837,14 @@ C++ mode.
       distinguishable = TRUE;
       goto distinguishable_determined;
     }  /* if */
+    if (amp_restriction_mask(old_extra_info) !=
+                                  amp_restriction_mask(new_extra_info) &&
+        (amp_restriction_mask(old_extra_info) &
+                             amp_restriction_mask(new_extra_info)) == 0) {
+      /* C++ AMP overloads on disjoint restrictions. */
+      distinguishable = TRUE;
+      goto distinguishable_determined;
+    }  /* if */
     /* Falling through to here means the parameter types are all
        indistinguishable. */
     if ((old_this_class == NULL) != (new_this_class == NULL)) {
@@ -15839,6 +15852,9 @@ C++ mode.
          a static and nonstatic member function whose parameter types are
          the same. */
       *err_code = ec_static_nonstatic_with_same_param_types;
+    } else if (amp_restriction_mask(old_extra_info) !=
+                                      amp_restriction_mask(new_extra_info)) {
+      *err_code = ec_amp_restriction_overlap;
     } else if (old_ref_qualifiers != new_ref_qualifiers) {
       /* Two member functions with the same name and parameter types must
          either both have ref-qualifiers or both lack ref-qualifiers. */

@@ -2116,6 +2116,7 @@ to default values.
       rtsp->routine_name_linkage     = default_routine_name_linkage;
       rtsp->routine_name_linkage_is_explicit = FALSE;
       rtsp->does_not_return          = FALSE;
+      rtsp->amp_restriction          = 0;
       rtsp->has_enable_if_attribute  = FALSE;
 #if GNU_EXTENSIONS_ALLOWED
       rtsp->result_should_be_used    = FALSE;

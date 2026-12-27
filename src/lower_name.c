@@ -13156,6 +13156,11 @@ determination is made by the callee.
                              opname_kind, ctor_dtor_kind,
                              num_operands, conversion_type,
                              ud_suffix_for_routine(routine), mctl);
+  /* C++ AMP overloads restrict(amp) and restrict(cpu) functions. */
+  if (amp_restriction_mask(routine_type->variant.routine.extra_info) ==
+                                                                  AMPR_AMP) {
+    add_str_to_mangled_name("B3amp", mctl);
+  }  /* if */
 #if IA64_ABI && GNU_EXTENSIONS_ALLOWED
   if (routine->has_gnu_abi_tag_attribute) {
     /* The IA-64 ABI adds "abi_tag" mangling as a suffix. */
