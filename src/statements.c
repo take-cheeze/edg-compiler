@@ -7379,6 +7379,7 @@ GNU allows a syntax similar to Fortran's assigned goto:
   /* Ignore the initial "goto". */
 #if CHECKING
   if (curr_token != tok_goto) internal_error("goto_statement: expected goto");
+  if (cppamp_enabled) amp_check_construct("goto", &pos_curr_token);
 #endif /* CHECKING */
   (void)get_token();
   add_stop_token(tok_semicolon);
@@ -8522,6 +8523,7 @@ it is followed by a colon.)
 
   sssep->prefix_attributes = NULL;
   sssep->contains_user_label = TRUE;
+  if (cppamp_enabled) amp_check_construct("a label", &label_pos);
   /* Scan the label identifier, and enter it into the symbol table if
      needed. */
   label = scan_label(/*is_definition=*/TRUE, /*is_declaration=*/FALSE);

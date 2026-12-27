@@ -39,6 +39,7 @@ expr.c -- Expression scanning routines.
 #include "lower_name.h"
 #endif /* MICROSOFT_EXTENSIONS_ALLOWED */
 #include "statements.h"
+#include "symbol_ref.h"
 
 /* Conditionally open the "edg" namespace. */
 BEGIN_EDG_NAMESPACE
@@ -21049,6 +21050,7 @@ indication in *rcblock).
     operator_position = pos_curr_token;
   }  /* if */
   start_position = operator_position;
+  if (cppamp_enabled) amp_check_construct("typeid", &operator_position);
 #if MICROSOFT_EXTENSIONS_ALLOWED
   if (operator_token == tok_cli_typeid) is_cli_typeid = TRUE;
 #endif /* MICROSOFT_EXTENSIONS_ALLOWED */

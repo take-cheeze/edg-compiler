@@ -9133,11 +9133,37 @@ is a constructor.
 
 #endif /* MICROSOFT_EXTENSIONS_ALLOWED */
 
+static a_boolean amp_same_signature(a_type_ptr rtp1,
+                                    a_type_ptr rtp2)
+/*
+C++ AMP: TRUE if the two function types differ at most in their restrictions.
+*/
+{
+  a_routine_type_supplement_ptr rtsp1 = rtp1->variant.routine.extra_info,
+                                rtsp2 = rtp2->variant.routine.extra_info;
+  a_param_type_ptr              ptp1 = rtsp1->param_type_list,
+                                ptp2 = rtsp2->param_type_list;
+
+  for (; ptp1 != NULL && ptp2 != NULL; ptp1 = ptp1->next, ptp2 = ptp2->next) {
+    if (!identical_types(ptp1->type, ptp2->type)) return FALSE;
+  }  /* for */
+  return ptp1 == NULL && ptp2 == NULL &&
+         rtsp1->has_ellipsis == rtsp2->has_ellipsis &&
+         rtsp1->this_qualifiers == rtsp2->this_qualifiers &&
+         rtsp1->ref_qualifiers == rtsp2->ref_qualifiers &&
+         identical_types(rtp1->variant.routine.return_type,
+                         rtp2->variant.routine.return_type);
+}  /* amp_same_signature */
+
+
 static int compare_amp_restrictions(a_candidate_function_ptr cfp1,
                                     a_candidate_function_ptr cfp2)
 /*
 C++ AMP: return +1 if only cfp1 runs everywhere the caller does, -1 if only
-cfp2 does, and 0 otherwise.
+cfp2 does, and 0 otherwise.  A restrict(cpu, amp) caller of a pair with the same
+signature, one restrict(cpu) and one restrict(amp), takes the one for this
+compilation's target: the device pass (--cppamp_device) the amp one, else the
+cpu one.
 */
 {
   a_symbol_ptr csym1 = cfp1->function_symbol, csym2 = cfp2->function_symbol;
@@ -9146,18 +9172,26 @@ cfp2 does, and 0 otherwise.
 
   if (csym1 == NULL || csym2 == NULL) return 0;
   {
-    a_type_ptr rtp1 =
-              skip_typerefs(func_sym_routine(fundamental_symbol_of(csym1))->type);
-    a_type_ptr rtp2 =
-              skip_typerefs(func_sym_routine(fundamental_symbol_of(csym2))->type);
+    a_routine_ptr rp1 = func_sym_routine(fundamental_symbol_of(csym1)),
+                  rp2 = func_sym_routine(fundamental_symbol_of(csym2));
+    a_type_ptr    rtp1 = skip_typerefs(rp1->type),
+                  rtp2 = skip_typerefs(rp2->type);
+    int           mask1, mask2;
     if (rtp1->kind != (a_type_kind)tk_routine ||
         rtp2->kind != (a_type_kind)tk_routine) {
       return 0;
     }  /* if */
-    covers1 = (amp_restriction_mask(rtp1->variant.routine.extra_info) & need)
-                                                                      == need;
-    covers2 = (amp_restriction_mask(rtp2->variant.routine.extra_info) & need)
-                                                                      == need;
+    mask1 = amp_restriction_mask(rtp1->variant.routine.extra_info);
+    mask2 = amp_restriction_mask(rtp2->variant.routine.extra_info);
+    covers1 = (mask1 & need) == need;
+    covers2 = (mask2 & need) == need;
+    if (need == (AMPR_CPU | AMPR_AMP) && (mask1 & mask2) == 0 &&
+        (mask1 | mask2) == need && amp_same_signature(rtp1, rtp2)) {
+      int pass = cppamp_device_pass ? AMPR_AMP : AMPR_CPU;
+      rp1->amp_split = TRUE;
+      rp2->amp_split = TRUE;
+      return mask1 == pass ? 1 : -1;
+    }  /* if */
   }
   return covers1 == covers2 ? 0 : covers1 ? 1 : -1;
 }  /* compare_amp_restrictions */

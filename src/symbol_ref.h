@@ -153,6 +153,10 @@ void record_symbol_reference_full(a_symbol_reference_kind kind,
 /* C++ AMP: the restriction of the code at the current position. */
 EXTERN int amp_caller_restriction(void);
 
+/* C++ AMP: diagnose "what" at "position" when it is in restrict(amp) code. */
+EXTERN void amp_check_construct(a_const_char      *what,
+                                a_source_position *position);
+
 extern void record_symbol_reference(a_symbol_reference_kind  kind,
                                     a_symbol_ptr             sym_ptr,
                                     a_source_position        *source_position,

@@ -500,6 +500,8 @@ Initialize the option information table.
                          pchek_command_line);
   add_option_description(optk_cppamp, "cppamp", '\0', /*value=*/TRUE,
                          /*arg_required=*/FALSE, pchek_none);
+  add_option_description(optk_cppamp_device, "cppamp_device", '\0',
+                         /*value=*/TRUE, /*arg_required=*/FALSE, pchek_none);
   add_option_description(optk_display_error_number, "display_error_number",
                          '\0', /*value=*/TRUE, /*arg_required=*/FALSE,
                          pchek_none);
@@ -11137,6 +11139,10 @@ Process the arguments on the command line that invoked the compiler.
         break;
       case optk_cppamp:
         cppamp_enabled = TRUE;
+        break;
+      case optk_cppamp_device:
+        cppamp_enabled = TRUE;
+        cppamp_device_pass = TRUE;
         break;
       case optk_display_error_number:
         /* Enable or disable display of error number in diagnostic messages. */

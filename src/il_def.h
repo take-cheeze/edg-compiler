@@ -12520,6 +12520,10 @@ typedef struct a_routine {
   a_bit_field	is_consteval:1;
 			/* TRUE for functions that were declared with the
 			   C++20 "consteval" specifier. */
+  a_bit_field	amp_split:1;
+			/* C++ AMP (--cppamp): a restrict(cpu, amp) caller
+			   has resolved to this function or to its twin of the
+			   same signature with the other restriction. */
   a_bit_field	is_constexpr_intrinsic:1;
 			/* TRUE for certain standard library functions that the
 			   front end knows how to evaluate independently from

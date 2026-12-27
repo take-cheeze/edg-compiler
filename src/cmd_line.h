@@ -343,6 +343,7 @@ enum an_option_kind {
 #endif /* USE_FIXED_ADDRESS_FOR_MMAP */
   optk_unrestricted_unions,
   optk_cppamp,
+  optk_cppamp_device,
   optk_max_depth_constexpr_call,
   optk_max_cost_constexpr_call,
   optk_delegating_constructors,
@@ -2339,6 +2340,11 @@ EXTERN_THREAD a_boolean
 EXTERN a_boolean
 		cppamp_enabled /* = FALSE */;
 			/* TRUE for --cppamp: C++ AMP's restrict(...). */
+EXTERN a_boolean
+		cppamp_device_pass /* = FALSE */;
+			/* TRUE for --cppamp_device: the code is compiled for
+			   the accelerator, so a restrict(cpu, amp) function
+			   takes the restrict(amp) one of a split pair. */
 			/* TRUE if __STDC__ should be 0 while
 			   processing system headers and 1 otherwise. */
 

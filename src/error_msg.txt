@@ -3707,5 +3707,7 @@ ec_sycl_kernel_param_unsupported;;"SYCL kernel captures must be standard-layout 
 ec_amp_restriction_syntax;;"expected restrict(cpu), restrict(amp) or restrict(cpu, amp)"
 ec_amp_restriction_overlap;;"C++ AMP overloads need restrictions with nothing in common"
 ec_amp_restriction_call;;"%npd cannot be called here: the restrict(...) of the caller has a target (cpu or amp) that it lacks"
+ec_amp_restriction_type;;"C++ AMP: the type %t cannot be used in restrict(amp) code"
+ec_amp_restriction_construct;;"C++ AMP: %s cannot be used in restrict(amp) code"
  ###############################################################################
 

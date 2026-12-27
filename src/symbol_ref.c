@@ -2418,6 +2418,35 @@ around the current position, or restrict(cpu) outside one.
 }  /* amp_caller_restriction */
 
 
+void amp_check_construct(a_const_char      *what,
+                         a_source_position *position)
+/*
+C++ AMP: diagnose the construct "what" when the code around the current position
+is restrict(amp) and not in a system header.
+*/
+{
+  if (cppamp_enabled && (amp_caller_restriction() & AMPR_AMP) != 0 &&
+      !seq_is_in_system_header(position->seq)) {
+    pos_st_error(ec_amp_restriction_construct, position, what);
+  }  /* if */
+}  /* amp_check_construct */
+
+
+static a_boolean has_amp_twin(a_symbol_ptr sym_ptr)
+/*
+C++ AMP: TRUE if the function is one of a restrict(cpu) and restrict(amp) pair
+that overload resolution has chosen between (see compare_amp_restrictions).
+*/
+{
+  if (sym_ptr->variant.routine.ptr->amp_split) return TRUE;
+  if (sym_ptr->variant.routine.instance_ptr != NULL) {
+    a_symbol_ptr tsym = sym_ptr->variant.routine.instance_ptr->template_sym;
+    if (tsym != NULL && func_sym_routine(tsym)->amp_split) return TRUE;
+  }  /* if */
+  return FALSE;
+}  /* has_amp_twin */
+
+
 static void check_amp_call(a_symbol_ptr      sym_ptr,
                            a_source_position *source_position)
 /*
@@ -2437,7 +2466,8 @@ them, and of compiler-generated or defaulted functions are not restricted.
     return;
   }  /* if */
   need = amp_caller_restriction();
-  if ((amp_restriction_mask(rtp->variant.routine.extra_info) & need) != need) {
+  if ((amp_restriction_mask(rtp->variant.routine.extra_info) & need) != need &&
+      !(need == (AMPR_CPU | AMPR_AMP) && has_amp_twin(sym_ptr))) {
     pos_sy_error(ec_amp_restriction_call, source_position, sym_ptr);
   }  /* if */
 }  /* check_amp_call */
