@@ -2380,7 +2380,15 @@ specified after the point of definition of the template.
       }  /* if */
       nssp = audp->namespace_supplement;
       if (set_value) {
-        new_depth = audp->scope_depth_at_which_using_directive_applies;
+        /* The scopes of a block may be entered again (a generic lambda in a
+           block with a using-directive, instantiated from another
+           namespace), with the depth recorded for the previous stack: compute
+           it for the current one, or the entry stays at a scope off the
+           lookup chain and the list of applicable directives can become
+           cyclic. */
+        new_depth = determine_scope_at_which_using_directive_applies(
+                                                          nssp->symbol, ssep);
+        audp->scope_depth_at_which_using_directive_applies = new_depth;
       } else {
         new_depth = NO_SCOPE_DEPTH;
       }  /* if */
