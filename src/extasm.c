@@ -186,6 +186,30 @@ r0 to r7 and lr (r15).  anr_invalid for any other name.
   if (strcmp(name, "lr") == 0) return (a_named_register)anr_r15;
   return (a_named_register)anr_invalid;
 }  /* csky_register */
+
+
+static a_named_register riscv_register(a_const_char *name)
+/*
+The integer register a RISC-V target's register variable or clobber names, by
+number (x0 to x31) or by its ABI name.  anr_invalid for any other name.
+*/
+{
+  static a_const_char *const abi_names[32] = {
+    "zero", "ra", "sp",  "gp",  "tp", "t0", "t1", "t2", "s0", "s1", "a0",
+    "a1",   "a2", "a3",  "a4",  "a5", "a6", "a7", "s2", "s3", "s4", "s5",
+    "s6",   "s7", "s8",  "s9",  "s10", "s11", "t3", "t4", "t5", "t6"
+  };
+  int i;
+
+  for (i = 0; i < 32; i++) {
+    if (strcmp(name, abi_names[i]) == 0 ||
+        strcmp(name, named_register_names[(int)anr_riscv_x0 + i]) == 0) {
+      return (a_named_register)((int)anr_riscv_x0 + i);
+    }  /* if */
+  }  /* for */
+  if (strcmp(name, "fp") == 0) return (a_named_register)anr_riscv_x8;
+  return (a_named_register)anr_invalid;
+}  /* riscv_register */
 #endif /* GNU_X86_ASM_EXTENSIONS_ALLOWED */
 
 
@@ -205,6 +229,13 @@ In the latter case, issues an error.
   if (name[0] == '%') {
     /* Register names are optionally prefixed with the "%" character. */
     ++name_to_search;
+  }  /* if */
+#endif /* GNU_X86_ASM_EXTENSIONS_ALLOWED */
+#if GNU_X86_ASM_EXTENSIONS_ALLOWED
+  if (target_is_riscv()) {
+    /* "a0" or "s1" is a RISC-V register here, whatever x86 calls it. */
+    result = riscv_register(name_to_search);
+    if (result != (a_named_register)anr_invalid) return result;
   }  /* if */
 #endif /* GNU_X86_ASM_EXTENSIONS_ALLOWED */
   /* Binary search regmap array. */
@@ -648,6 +679,11 @@ done_with_modifiers:
         break;
       case 'A':
         ck = (an_asm_operand_constraint_kind)aoc_reg_ad;        
+        /* RISC-V's "A" is a memory operand whose address is in a register
+           (amoadd.w, lr.w, sc.w). */
+        if (target_is_riscv()) {
+          ck = (an_asm_operand_constraint_kind)aoc_mem_any;
+        }  /* if */
         break;
       case 't':
         ck = (an_asm_operand_constraint_kind)aoc_reg_float_tos; 
@@ -1393,6 +1429,9 @@ extended asm statements.
        they would make x86 accept them.  No name a program writes matches. */
     if (i >= (int)anr_csky_r0 && i <= (int)anr_csky_r7) {
       regmap[i-1].name = "<csky>";
+    } else if (i >= (int)anr_riscv_x0 && i <= (int)anr_riscv_x31) {
+      /* RISC-V's likewise (riscv_register). */
+      regmap[i-1].name = "<riscv>";
     }  /* if */
 #endif /* GNU_X86_ASM_EXTENSIONS_ALLOWED */
   }  /* for */

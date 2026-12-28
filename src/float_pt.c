@@ -2960,7 +2960,11 @@ before setting it if there are unused bits.
 #endif /* DEBUG */
 #endif /* FLOAT80_ENABLING_POSSIBLE */
 #if FLOAT128_ENABLING_POSSIBLE
-    } else if (kind == fk_float128 || kind == fk_std_float128) {
+    } else if (kind == fk_float128 || kind == fk_std_float128 ||
+               (repr_is_long_double(kind) && targ_ldbl_mant_dig == 113)) {
+      /* A binary128 "long double" (e.g., RISC-V) is read as __float128 is:
+         read_long_double has the format of the configuration, not of the
+         target. */
       res = read_float128((unsigned char *)&float_value_temp, str,
                           (int)strlen(str));
 #if DEBUG
@@ -3344,7 +3348,8 @@ value might use (plus a temporary null character).
 #endif /* DEBUG */
 #endif /* FLOAT80_ENABLING_POSSIBLE */
 #if FLOAT128_ENABLING_POSSIBLE
-  } else if (value.kind == fk_float128 || value.kind == fk_std_float128) {
+  } else if (value.kind == fk_float128 || value.kind == fk_std_float128 ||
+             (repr_is_long_double(value.kind) && targ_ldbl_mant_dig == 113)) {
     res = write_float128(buff_ptr, (int)size_hint, float_as_char);
 #if DEBUG
     if (db_flag_is_set("fp")) {

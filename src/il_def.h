@@ -6131,6 +6131,16 @@ enum a_named_register : a_byte {
                                       /* C-SKY's low registers, which only a
                                          linux_csky target names (r8 to r15
                                          are the x86-64 entries above) */
+  anr_riscv_x0, anr_riscv_x1, anr_riscv_x2, anr_riscv_x3,
+  anr_riscv_x4, anr_riscv_x5, anr_riscv_x6, anr_riscv_x7,
+  anr_riscv_x8, anr_riscv_x9, anr_riscv_x10, anr_riscv_x11,
+  anr_riscv_x12, anr_riscv_x13, anr_riscv_x14, anr_riscv_x15,
+  anr_riscv_x16, anr_riscv_x17, anr_riscv_x18, anr_riscv_x19,
+  anr_riscv_x20, anr_riscv_x21, anr_riscv_x22, anr_riscv_x23,
+  anr_riscv_x24, anr_riscv_x25, anr_riscv_x26, anr_riscv_x27,
+  anr_riscv_x28, anr_riscv_x29, anr_riscv_x30, anr_riscv_x31,
+                                      /* RISC-V's integer registers, which
+                                         only a RISC-V target names */
 #endif /* GNU_X86_ASM_EXTENSIONS_ALLOWED */
 #if ACCEPT_UNRECOGNIZED_GNU_ASM_OPERANDS
   anr_unrecognized,		      /* used to represent an unrecognized
@@ -6214,6 +6224,38 @@ EXTERN_CONSTINIT_ARRAY(a_const_char*, named_register_names, anr_last + 1)
   /* anr_csky_r5 */ "r5",
   /* anr_csky_r6 */ "r6",
   /* anr_csky_r7 */ "r7",
+  /* anr_riscv_x0 */ "x0",
+  /* anr_riscv_x1 */ "x1",
+  /* anr_riscv_x2 */ "x2",
+  /* anr_riscv_x3 */ "x3",
+  /* anr_riscv_x4 */ "x4",
+  /* anr_riscv_x5 */ "x5",
+  /* anr_riscv_x6 */ "x6",
+  /* anr_riscv_x7 */ "x7",
+  /* anr_riscv_x8 */ "x8",
+  /* anr_riscv_x9 */ "x9",
+  /* anr_riscv_x10 */ "x10",
+  /* anr_riscv_x11 */ "x11",
+  /* anr_riscv_x12 */ "x12",
+  /* anr_riscv_x13 */ "x13",
+  /* anr_riscv_x14 */ "x14",
+  /* anr_riscv_x15 */ "x15",
+  /* anr_riscv_x16 */ "x16",
+  /* anr_riscv_x17 */ "x17",
+  /* anr_riscv_x18 */ "x18",
+  /* anr_riscv_x19 */ "x19",
+  /* anr_riscv_x20 */ "x20",
+  /* anr_riscv_x21 */ "x21",
+  /* anr_riscv_x22 */ "x22",
+  /* anr_riscv_x23 */ "x23",
+  /* anr_riscv_x24 */ "x24",
+  /* anr_riscv_x25 */ "x25",
+  /* anr_riscv_x26 */ "x26",
+  /* anr_riscv_x27 */ "x27",
+  /* anr_riscv_x28 */ "x28",
+  /* anr_riscv_x29 */ "x29",
+  /* anr_riscv_x30 */ "x30",
+  /* anr_riscv_x31 */ "x31",
 #endif /* GNU_X86_ASM_EXTENSIONS_ALLOWED */
 #if ACCEPT_UNRECOGNIZED_GNU_ASM_OPERANDS
   /* anr_unrecognized */

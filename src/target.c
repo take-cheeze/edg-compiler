@@ -311,6 +311,21 @@ names and constraint letters in extended asm).
 }  /* target_is_csky */
 
 
+a_boolean target_is_riscv(void)
+/*
+Whether the target configuration in use is linux_riscv32 or linux_riscv64
+(RISC-V's register names and constraint letters in extended asm).
+*/
+{
+  int32_t index = target_configuration_index;
+
+  return index != NO_TARGET_CONFIG && index >= 0 &&
+         index < NUM_TARGET_CONFIGURATIONS &&
+         target_configurations[index].name != NULL &&
+         strncmp(target_configurations[index].name, "linux_riscv", 11) == 0;
+}  /* target_is_riscv */
+
+
 void set_target_configuration(int32_t target_index)
 /*
 Called to set target-specific global variables to the values indicated by
