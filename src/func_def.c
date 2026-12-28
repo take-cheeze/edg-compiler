@@ -26,8 +26,8 @@ func_def.c -- Processing for function definitions (both user supplied and
 /* Additional header files. */
 #include "class_decl.h"
 #include "exprutil.h"
-#if DO_IL_LOWERING
 #include "il_walk.h"
+#if DO_IL_LOWERING
 #include "lower_il.h"
 #endif /* DO_IL_LOWERING */
 #if MICROSOFT_EXTENSIONS_ALLOWED
