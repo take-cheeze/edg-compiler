@@ -2279,7 +2279,7 @@ Those cases are mostly delegated to scan_function_call.
   }  /* if */
 
 #if MICROSOFT_EXTENSIONS_ALLOWED
-  if (ms_extensions) {
+  if (ms_extensions || cppamp_enabled) {
     if (cli_or_cx_enabled) {
       a_type_ptr op1_type = operand_1->type;
       cli_array_case = is_handle_to_cli_array_type(op1_type);
@@ -2371,7 +2371,7 @@ Those cases are mostly delegated to scan_function_call.
       /* The list is freed at the end below. */
     }  /* if */
 #if MICROSOFT_EXTENSIONS_ALLOWED
-  } else if (ms_extensions &&
+  } else if ((ms_extensions || cppamp_enabled) &&
              is_property_ref_operand(operand_1)) {
     /* The operand is a field selection for a field declared with the
        Microsoft property extension (either via __declspec(property(...)
@@ -9375,7 +9375,8 @@ accepts the case where the first operand is a C++/CLI handle.
   if (is_error_operand(operand_1)) {
     make_error_operand(result);
 #if MICROSOFT_EXTENSIONS_ALLOWED
-  } else if (ms_extensions && field_is_property_or_event(field)) {
+  } else if ((ms_extensions || cppamp_enabled) &&
+               field_is_property_or_event(field)) {
     if (property_or_event_kind_is(field, pek_declspec_property)) {
       /* A property field in Microsoft C++ mode.  Render as an ok_property_ref
          operand, which will be rewritten later as a function call. */
@@ -43615,6 +43616,87 @@ fields of the closure object.  Return a pointer to the dynamic init entry.
 }  /* make_initializer_for_lambda */
 
 
+static a_boolean amp_capturable_by_reference(a_type_ptr type)
+/*
+C++ AMP: TRUE if accelerator code may capture an object of "type" by reference:
+concurrency::array and concurrency::graphics::texture.  A template parameter is
+checked in the instantiation.
+*/
+{
+  a_const_char    *name;
+  a_namespace_ptr nsp;
+
+  type = skip_typerefs(type);
+  if (type->kind == (a_type_kind)tk_template_param) return TRUE;
+  if (!is_immediate_class_type(type)) return FALSE;
+  name = type->source_corresp.name;
+  if (name == NULL ||
+      !seq_is_in_system_header(type->source_corresp.decl_position.seq)) {
+    return FALSE;
+  }  /* if */
+  /* The name of a specialization may carry its template arguments. */
+  if (!((strncmp(name, "array", 5) == 0 && (name[5] == '\0' ||
+                                            name[5] == '<')) ||
+        (strncmp(name, "texture", 7) == 0 && (name[7] == '\0' ||
+                                              name[7] == '<')))) {
+    return FALSE;
+  }  /* if */
+  /* Declared somewhere in namespace Concurrency (or concurrency). */
+  nsp = type->source_corresp.parent_scope != NULL &&
+        !type->source_corresp.is_class_member &&
+        type->source_corresp.parent_scope->kind == (a_scope_kind)sck_namespace
+          ? type->source_corresp.parent_scope->variant.assoc_namespace : NULL;
+  while (nsp != NULL) {
+    a_const_char *ns = nsp->source_corresp.name;
+    if (ns != NULL && (strcmp(ns, "Concurrency") == 0 ||
+                       strcmp(ns, "concurrency") == 0)) {
+      return TRUE;
+    }  /* if */
+    nsp = nsp->source_corresp.parent_scope != NULL &&
+          nsp->source_corresp.parent_scope->kind == (a_scope_kind)sck_namespace
+            ? nsp->source_corresp.parent_scope->variant.assoc_namespace : NULL;
+  }  /* while */
+  return FALSE;
+}  /* amp_capturable_by_reference */
+
+
+static void amp_check_captures(a_lambda_ptr      lambda,
+                               a_source_position *pos)
+/*
+C++ AMP: a restrict(amp) lambda written in code that does not run on the
+accelerator captures by reference only concurrency::array and
+concurrency::graphics::texture.  (Inside accelerator code, a reference to
+accelerator memory is fine.)  A by-reference capture is a member of the closure
+class with a reference type.
+*/
+{
+  a_routine_ptr rp = lambda->lambda_routine;
+  a_type_ptr    rtp, closure = lambda->closure_class;
+  a_field_ptr   field;
+
+  if (rp == NULL || closure == NULL || seq_is_in_system_header(pos->seq)) {
+    return;
+  }  /* if */
+  rtp = skip_typerefs(rp->type);
+  if (rtp->kind != (a_type_kind)tk_routine ||
+      (amp_restriction_mask(rtp->variant.routine.extra_info) & AMPR_AMP) == 0 ||
+      (amp_caller_restriction() & AMPR_AMP) != 0) {
+    return;
+  }  /* if */
+  for (field = closure->variant.class_struct_union.field_list; field != NULL;
+       field = field->next) {
+    a_type_ptr ftp = skip_typerefs(field->type);
+    if (ftp->kind == (a_type_kind)tk_pointer &&
+        ftp->variant.pointer.is_reference &&
+        !amp_capturable_by_reference(ftp->variant.pointer.type)) {
+      pos_st_error(ec_amp_restriction_capture, pos,
+                   field->source_corresp.name != NULL
+                                        ? field->source_corresp.name : "?");
+    }  /* if */
+  }  /* for */
+}  /* amp_check_captures */
+
+
 void scan_lambda_expression(an_operand  *result)
 /*
 Scan a C++ lambda expression, e.g., something like
@@ -43739,6 +43821,9 @@ Scan a C++ lambda expression, e.g., something like
   pop_expr_stack();
   set_operand_position(result, &start_pos, &curr_construct_end_position,
                        &start_pos);
+  if (cppamp_enabled && lambda != NULL && !err) {
+    amp_check_captures(lambda, &start_pos);
+  }  /* if */
   if (lambda != NULL) {
     /* Free the declaration parse states associated with init-captures.
        Also, make the associated fields invisible. */
@@ -46010,6 +46095,15 @@ handle_nullptr:
     case tok_gen_constant:
     case tok_true:
     case tok_false:
+      /* A character literal may be converted at once and so leave no trace
+         of its type in the body that is checked (func_def.c). */
+      if (cppamp_enabled && curr_token == tok_char_constant) {
+        a_type_ptr ctp = skip_typerefs(const_for_curr_token.type);
+        if (ctp->kind == (a_type_kind)tk_integer &&
+            ctp->variant.integer.int_kind != (an_integer_kind)ik_int) {
+          amp_check_construct("a character literal", &pos_curr_token);
+        }  /* if */
+      }  /* if */
       if (const_for_curr_token.from_undefined_preproc_id) {
         if (curr_expr_is_evaluated()) {
           /* An undefined identifier in a #if expression has been replaced

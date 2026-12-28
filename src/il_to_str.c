@@ -3730,6 +3730,12 @@ in the way described by octl.
     } else if (rtsp->ref_qualifiers == (a_ref_qualifier_kind)rqk_rvalue) {
       octl->output_str(" &&", octl);
     }  /* if */
+    /* C++ AMP (--cppamp): diagnostics name the restriction. */
+    if (rtsp->amp_restriction != 0 && octl->for_diagnostics) {
+      octl->output_str(rtsp->amp_restriction == AMPR_CPU ? " restrict(cpu)" :
+                       rtsp->amp_restriction == AMPR_AMP ? " restrict(amp)" :
+                                                  " restrict(cpu, amp)", octl);
+    }  /* if */
     if ((rtsp->trailing_return_type || is_lambda) && !is_for_c_gen_be(octl)) {
       octl->output_str("->", octl);
       form_type(type->variant.routine.return_type, octl);

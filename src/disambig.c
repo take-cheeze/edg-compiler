@@ -26,6 +26,7 @@ disambig.c -- Disambiguation of C++ declarations and expressions.
 #include "disambig.h"
 #include "decls.h"
 #include "expr.h"
+#include "cmd_line.h"
 
 /* Conditionally open the "edg" namespace. */
 BEGIN_EDG_NAMESPACE
@@ -1143,6 +1144,16 @@ part of a function declarator is found, may_be_decl is set to FALSE.
        parsing the declarator.) */
     get_token_and_coalesce_if_identifier(flags);
   }  /* if */
+  /* C++ AMP's restrict(...) (--cppamp) is part of the function declarator. */
+  while (cppamp_enabled && curr_token == tok_identifier &&
+         strcmp(locator_for_curr_id.symbol_header->identifier,
+                "restrict") == 0) {
+    get_token_and_coalesce_if_identifier(flags);
+    if (curr_token != tok_lparen) break;
+    get_token_and_coalesce_if_identifier(flags);
+    cache_tokens_until(tok_rparen, /*coalesce=*/TRUE);
+    if (curr_token == tok_rparen) get_token_and_coalesce_if_identifier(flags);
+  }  /* while */
   /* Cache the tokens associated with the optional exception specification.
      Note that we don't try to disambiguate a throw expression from a
      throw declaration.  This is not needed when the prescan is to identify

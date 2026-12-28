@@ -140,6 +140,7 @@ B.  Layout options
 #include "layout.h"
 #if DEBUG || IA64_ABI
 #include "class_decl.h"
+#include "cmd_line.h"
 #endif /* DEBUG || IA64_ABI */
 #include "pch.h"
 #include "pragma.h"
@@ -1543,7 +1544,8 @@ bugs).
       /* Skip Microsoft-mode property and event fields (except C++/CLI
          "trivial" properties and events, which do have associated storage
          also represented by the field). */
-      if (microsoft_mode && field_is_nontrivial_property_or_event(field)) {
+      if ((microsoft_mode || cppamp_enabled) &&
+          field_is_nontrivial_property_or_event(field)) {
         continue;
       }  /* if */
       field_type = skip_typerefs(field->type);
@@ -1810,7 +1812,8 @@ is FALSE, field subobjects are ignored while searching for a conflict.
           /* Skip compiler generated fields. */
           if (field->compiler_generated) continue;
 #if MICROSOFT_EXTENSIONS_ALLOWED
-          if (microsoft_mode && field_is_nontrivial_property_or_event(field)) {
+          if ((microsoft_mode || cppamp_enabled) &&
+          field_is_nontrivial_property_or_event(field)) {
             /* Nontrivial properties and events do not participate in object
                layout. */
             continue;
@@ -2569,7 +2572,8 @@ there's no overflow TRUE is returned.
 #endif /* IA64_ABI */
   if (is_error_type(field_type)) {
     /* Do nothing if the field has an error type. */
-  } else if (microsoft_mode && field_is_nontrivial_property_or_event(field)) {
+  } else if ((microsoft_mode || cppamp_enabled) &&
+          field_is_nontrivial_property_or_event(field)) {
     /* Nontrivial property or event fields do not take any space. */
     field->offset = field->offset_bit_remainder = 0;
 #if !IA64_ABI
@@ -3314,7 +3318,7 @@ Also, in Microsoft mode we must skip over property fields.
   if (targ_field_alloc_sequence_equals_decl_sequence) {
     result = class_type->variant.class_struct_union.field_list;
 #if MICROSOFT_EXTENSIONS_ALLOWED
-    if (microsoft_mode) {
+    if (microsoft_mode || cppamp_enabled) {
       while (result && field_is_nontrivial_property_or_event(result)) {
         result = result->next;
       }  /* while */
@@ -3328,7 +3332,8 @@ Also, in Microsoft mode we must skip over property fields.
                             class_type->variant.class_struct_union.field_list;
     result = field;
     while (field) {
-      if (microsoft_mode && field_is_nontrivial_property_or_event(result)) {
+      if ((microsoft_mode || cppamp_enabled) &&
+          field_is_nontrivial_property_or_event(result)) {
         /* Nontrivial property fields do not take any space. */
       } else if (field->source_corresp.access ==
                                              (an_access_specifier)as_public) {

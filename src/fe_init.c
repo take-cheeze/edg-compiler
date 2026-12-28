@@ -1220,7 +1220,13 @@ Install the keywords in the symbol table.
       enter_keyword((a_token_kind)tok_if_exists, "__if_exists");
       enter_keyword((a_token_kind)tok_if_not_exists, "__if_not_exists");
     }  /* if */
-  }
+  } else if (cppamp_enabled) {
+    /* C++ AMP code uses __declspec(property(...)); no other __declspec
+       attribute is known without the Microsoft extensions. */
+    enter_keyword((a_token_kind)tok_declspec, "__declspec");
+    enter_keyword((a_token_kind)tok_declspec, "_declspec");
+    ms_declspec_attributes_enabled = TRUE;
+  }  /* if */
   if (microsoft_mode) {
     /* Enter Microsoft-specific keywords that aren't recognized in clang's
        -fms-extensions mode. */

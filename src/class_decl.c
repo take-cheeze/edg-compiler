@@ -28254,7 +28254,8 @@ member.  Determine whether a diagnostic is actually required and put it out.
           continue;
         }  /* if */
 #if MICROSOFT_EXTENSIONS_ALLOWED
-        if (ms_extensions && field_is_property_or_event(field)) {
+        if ((ms_extensions || cppamp_enabled) &&
+            field_is_property_or_event(field)) {
           /* A property or event field in Microsoft C++ mode.  This is not a
              real field and therefore the check does not apply. */
           continue;

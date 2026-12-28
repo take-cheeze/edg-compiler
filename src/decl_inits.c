@@ -7010,7 +7010,8 @@ constraint (or the union must be empty).
     a_boolean    has_init;
     result = !type_is(tp, tk_union);
     for (; fp != NULL; fp = next_proper_initializable_field(fp->next)) {
-      if (ms_extensions && field_is_property_or_event(fp)) {
+      if ((ms_extensions || cppamp_enabled) &&
+               field_is_property_or_event(fp)) {
         /* Property and event fields aren't really data members. */
         continue;
       }  /* if */
@@ -8000,7 +8001,8 @@ all known yet; it is left unchanged otherwise.
       pos_error(ec_qualified_name_not_allowed,
                 &locator_for_curr_id.source_position);
 #if MICROSOFT_EXTENSIONS_ALLOWED
-    } else if (ms_extensions && field_is_property_or_event(field)) {
+    } else if ((ms_extensions || cppamp_enabled) &&
+               field_is_property_or_event(field)) {
       /* Property and event fields cannot be mentioned in a constructor
          initializer list. */
       pos_error(property_or_event_kind_is(field, pek_cli_event) ?
@@ -9332,7 +9334,8 @@ non-NULL, set *end_of_list to the last initializer in the list.
         /* Skip over any error and unnamed fields. */
         continue;
       }  /* if */
-      if (ms_extensions && field_is_property_or_event(field)) {
+      if ((ms_extensions || cppamp_enabled) &&
+               field_is_property_or_event(field)) {
         /* Property and event fields are not really data members and should
            not be explicitly initialized. */
         continue;
@@ -10763,7 +10766,8 @@ though neither constructors nor initialization is involved here.)
     if (sym->kind == (a_symbol_kind)sk_field) {
       /* sym represents a field.  Determine whether a destructor exists. */
       a_field_ptr field = sym->variant.field.ptr;
-      if (ms_extensions && field_is_property_or_event(field)) {
+      if ((ms_extensions || cppamp_enabled) &&
+               field_is_property_or_event(field)) {
         /* Property and event fields are not really data members and should
            not be destroyed. */
         continue;

@@ -22,6 +22,8 @@ fe_wrapup.c - End of front end processing.
 
 #include "fe_wrapup.h"
 #include "class_decl.h"
+#include "cmd_line.h"
+#include "func_def.h"
 #include "interpret.h"
 /*lint -esym(766, macro.h)*/
 #include "macro.h"
@@ -324,6 +326,7 @@ it needs to be executed after all templates have been instantiated.
   a_scope_ptr	il_scope;
 
   il_scope = curr_translation_unit->primary_scope;
+  if (cppamp_enabled && !do_preprocessing_only) amp_check_recursion();
 
   /* Do the initial modules wrapup to shutdown loading of new entities from a
      module. */

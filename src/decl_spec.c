@@ -10544,7 +10544,7 @@ dps->specifier_attributes list.
                              (void*)dps);
     }  /* if */
 #if MICROSOFT_EXTENSIONS_ALLOWED
-    if (ms_extensions && dps->prefix_attributes != NULL) {
+    if ((ms_extensions || cppamp_enabled) && dps->prefix_attributes != NULL) {
       /* Perform some early checking for dllimport/dllexport attributes. */
       preapply_declspec_attributes(dps);
     }  /* if */

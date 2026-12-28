@@ -1402,6 +1402,24 @@ struct an_amp_class_stack_entry {
 STATIC_THREAD a_routine_ptr     amp_checked_routine;
 STATIC_THREAD a_source_position amp_checked_position;
 
+/* The calls between restrict(amp) functions of this translation unit, for
+   finding recursion through other functions when it is complete. */
+typedef struct an_amp_call *an_amp_call_ptr;
+typedef struct an_amp_function *an_amp_function_ptr;
+struct an_amp_call {
+  an_amp_call_ptr   next;
+  a_routine_ptr     callee;
+  a_source_position position;
+};
+struct an_amp_function {
+  an_amp_function_ptr next;
+  a_routine_ptr       routine;
+  an_amp_call_ptr     calls;
+  int                 state;  /* 0: not visited, 1: on the path, 2: done. */
+};
+STATIC_THREAD an_amp_function_ptr amp_functions;
+STATIC_THREAD an_amp_function_ptr amp_checked_function;
+
 
 static a_boolean amp_type_allowed(a_type_ptr                   type,
                                   an_amp_class_stack_entry_ptr classes)
@@ -1524,6 +1542,65 @@ static void amp_refuse(a_const_char      *what,
 }  /* amp_refuse */
 
 
+static a_boolean amp_has_volatile(a_type_ptr type)
+/*
+TRUE if "type", or what it points or refers to, is volatile.
+*/
+{
+  while (type != NULL) {
+    if (is_volatile_qualified_type(type)) return TRUE;
+    type = skip_typerefs(type);
+    if (type->kind == (a_type_kind)tk_pointer) {
+      type = type->variant.pointer.type;
+    } else if (type->kind == (a_type_kind)tk_array) {
+      type = type->variant.array.element_type;
+    } else {
+      break;
+    }  /* if */
+  }  /* while */
+  return FALSE;
+}  /* amp_has_volatile */
+
+
+static void amp_check_declared_type(a_type_ptr        type,
+                                    a_source_position *pos)
+/*
+Check the type that a variable, parameter, member or result is declared with.
+*/
+{
+  if (amp_has_volatile(type)) {
+    amp_refuse("volatile", pos);
+  } else {
+    amp_check_type(type, pos);
+  }  /* if */
+}  /* amp_check_declared_type */
+
+
+static void amp_check_call(a_routine_ptr     callee,
+                           a_source_position *pos)
+/*
+Record a call of "callee" by the function being checked.
+*/
+{
+  an_amp_call_ptr call;
+  a_type_ptr      rtp = skip_typerefs(callee->type);
+
+  if (callee == amp_checked_routine) {
+    amp_refuse("recursion", pos);
+  } else if (rtp->kind == (a_type_kind)tk_routine &&
+             (amp_restriction_mask(rtp->variant.routine.extra_info) &
+                                                            AMPR_AMP) != 0 &&
+             !callee->is_virtual && !callee->compiler_generated &&
+             amp_position_checked(pos)) {
+    call = alloc_fe_of_type(struct an_amp_call);
+    call->callee = callee;
+    call->position = pos->seq == 0 ? amp_checked_position : *pos;
+    call->next = amp_checked_function->calls;
+    amp_checked_function->calls = call;
+  }  /* if */
+}  /* amp_check_call */
+
+
 static void amp_check_variable_use(a_variable_ptr    var,
                                    a_source_position *pos)
 /*
@@ -1531,6 +1608,10 @@ Refuse a use of a variable with static or thread storage that is not const.
 Locals are checked at their declarations.
 */
 {
+  if (amp_has_volatile(var->type)) {
+    amp_refuse("volatile", pos);
+    return;
+  }  /* if */
   if (var->is_parameter || var->is_this_parameter ||
       var->source_corresp.is_local_to_function ||
       var->storage_class == (a_storage_class)sc_auto ||
@@ -1569,7 +1650,7 @@ static void amp_check_expr(an_expr_node_ptr                    expr,
             !skip_typerefs(field->type)->variant.pointer.is_reference) {
           amp_refuse("a pointer member (or a captured pointer or this)", pos);
         } else {
-          amp_check_type(field->type, pos);
+          amp_check_declared_type(field->type, pos);
         }  /* if */
       }
       break;
@@ -1596,9 +1677,8 @@ static void amp_check_expr(an_expr_node_ptr                    expr,
             if (expr->variant.operation.is_virtual_call) {
               amp_refuse("a virtual call", pos);
             }  /* if */
-            if (op1 != NULL && op1->kind == (an_expr_node_kind)enk_routine &&
-                op1->variant.routine.ptr == amp_checked_routine) {
-              amp_refuse("recursion", pos);
+            if (op1 != NULL && op1->kind == (an_expr_node_kind)enk_routine) {
+              amp_check_call(op1->variant.routine.ptr, pos);
             }  /* if */
             break;
           default:
@@ -1637,6 +1717,28 @@ static void amp_check_statement(a_statement_ptr                     statement,
 }  /* amp_check_statement */
 
 
+static void amp_check_dynamic_init(
+                               a_dynamic_init_ptr                  dip,
+                               an_expr_or_stmt_traversal_block_ptr tblock)
+/*
+Constructors and destructors are calls too.
+*/
+{
+  a_source_position *pos = dip->variable != NULL ?
+                             &dip->variable->source_corresp.decl_position :
+                             &amp_checked_position;
+
+  if (dip->kind == (a_dynamic_init_kind)dik_constructor &&
+      dip->variant.constructor.ptr != NULL) {
+    amp_check_call(dip->variant.constructor.ptr, pos);
+  }  /* if */
+  if (dip->destructor != NULL &&
+      !dip->is_freeing_of_storage_on_exception) {
+    amp_check_call(dip->destructor, pos);
+  }  /* if */
+}  /* amp_check_dynamic_init */
+
+
 static void amp_check_locals(a_scope_ptr scope)
 /*
 Check the variables declared in a function or block scope and in its blocks.
@@ -1648,7 +1750,7 @@ Check the variables declared in a function or block scope and in its blocks.
   for (var = scope->nonstatic_variables; var != NULL; var = var->next) {
     if (var->source_corresp.name != NULL && !var->is_parameter &&
         !var->is_this_parameter) {
-      amp_check_type(var->type, &var->source_corresp.decl_position);
+      amp_check_declared_type(var->type, &var->source_corresp.decl_position);
     }  /* if */
   }  /* for */
   for (var = scope->variables; var != NULL; var = var->next) {
@@ -1658,13 +1760,81 @@ Check the variables declared in a function or block scope and in its blocks.
       amp_refuse("a static local variable that is not const",
                  &var->source_corresp.decl_position);
     } else {
-      amp_check_type(var->type, &var->source_corresp.decl_position);
+      amp_check_declared_type(var->type, &var->source_corresp.decl_position);
     }  /* if */
   }  /* for */
   for (sp = scope->scopes; sp != NULL; sp = sp->next) {
     if (sp->kind != (a_scope_kind)sck_function) amp_check_locals(sp);
   }  /* for */
 }  /* amp_check_locals */
+
+
+static void amp_check_signature(a_type_ptr        rtp,
+                                a_source_position *pos)
+{
+  a_param_type_ptr ptp;
+
+  amp_check_declared_type(rtp->variant.routine.return_type, pos);
+  for (ptp = rtp->variant.routine.extra_info->param_type_list; ptp != NULL;
+       ptp = ptp->next) {
+    amp_check_declared_type(ptp->type, pos);
+  }  /* for */
+}  /* amp_check_signature */
+
+
+static an_amp_function_ptr amp_find_function(a_routine_ptr rp)
+{
+  an_amp_function_ptr fp;
+
+  for (fp = amp_functions; fp != NULL && fp->routine != rp; fp = fp->next) {}
+  return fp;
+}  /* amp_find_function */
+
+
+static void amp_visit_function(an_amp_function_ptr fp)
+/*
+Depth-first search of the call graph: a call of a function that is on the path
+closes a cycle.
+*/
+{
+  an_amp_call_ptr call;
+
+  fp->state = 1;
+  for (call = fp->calls; call != NULL; call = call->next) {
+    an_amp_function_ptr callee = amp_find_function(call->callee);
+    if (callee == NULL) {
+      /* Declared only, or a system header's. */
+    } else if (callee->state == 1) {
+      pos_st_error(ec_amp_restriction_construct, &call->position,
+                   "recursion through another function");
+    } else if (callee->state == 0) {
+      amp_visit_function(callee);
+    }  /* if */
+  }  /* for */
+  fp->state = 2;
+}  /* amp_visit_function */
+
+
+void amp_check_recursion(void)
+/*
+C++ AMP: called when the translation unit and its instantiations are complete.
+*/
+{
+  an_amp_function_ptr fp, prev = NULL, next;
+
+  /* Visit the functions in the order of their definitions, so that the
+     diagnostics do not depend on the order of the list. */
+  for (fp = amp_functions; fp != NULL; fp = next) {
+    next = fp->next;
+    fp->next = prev;
+    prev = fp;
+  }  /* for */
+  amp_functions = prev;
+  for (fp = amp_functions; fp != NULL; fp = fp->next) {
+    if (fp->state == 0) amp_visit_function(fp);
+  }  /* for */
+  amp_functions = NULL;
+}  /* amp_check_recursion */
 
 
 static void check_amp_function(a_routine_ptr rout_ptr,
@@ -1675,7 +1845,7 @@ Check the restrict(amp) function "rout_ptr", whose body is in "scope".
 {
   a_type_ptr                          rtp = skip_typerefs(rout_ptr->type);
   a_routine_type_supplement_ptr       rtsp;
-  a_param_type_ptr                    ptp;
+  a_variable_ptr                      var;
   an_expr_or_stmt_traversal_block     tblock;
   a_source_position                   *pos =
                                     &rout_ptr->source_corresp.decl_position;
@@ -1689,17 +1859,27 @@ Check the restrict(amp) function "rout_ptr", whose body is in "scope".
   }  /* if */
   amp_checked_routine = rout_ptr;
   amp_checked_position = *pos;
+  amp_checked_function = alloc_fe_of_type(struct an_amp_function);
+  amp_checked_function->routine = rout_ptr;
+  amp_checked_function->calls = NULL;
+  amp_checked_function->state = 0;
+  amp_checked_function->next = amp_functions;
+  amp_functions = amp_checked_function;
   if (rout_ptr->is_virtual) amp_refuse("a virtual function", pos);
   if (rtsp->has_ellipsis) amp_refuse("a variable argument list", pos);
-  amp_check_type(rtp->variant.routine.return_type, pos);
-  for (ptp = rtsp->param_type_list; ptp != NULL; ptp = ptp->next) {
-    amp_check_type(ptp->type, pos);
+  amp_check_signature(rtp, pos);
+  /* A parameter's own volatile is not part of the function type. */
+  for (var = scope->variant.routine.parameters; var != NULL; var = var->next) {
+    if (is_volatile_qualified_type(var->type)) {
+      amp_refuse("volatile", &var->source_corresp.decl_position);
+    }  /* if */
   }  /* for */
   amp_check_locals(scope);
   if (scope->assoc_block != NULL) {
     clear_expr_or_stmt_traversal_block(&tblock);
     tblock.process_expr = amp_check_expr;
     tblock.process_statement = amp_check_statement;
+    tblock.process_dynamic_init = amp_check_dynamic_init;
     traverse_statement(scope->assoc_block, &tblock);
   }  /* if */
 }  /* check_amp_function */
