@@ -2575,7 +2575,7 @@ STATIC_THREAD a_byte
 
 static void alloc_constexpr_stack_block(a_storage_stack_state  *sss)
 /*
-Initialize stack storage for the given storage stack.
+Add a new block to the storage stack pointed to by sss.
 */
 {
   a_byte        *new_block;
@@ -2595,20 +2595,21 @@ Initialize stack storage for the given storage stack.
   *(a_byte**)(new_block+ptr_size) = NULL;
   /* Leave space for the bookkeeping information (three pointers). */
   sss->top = sss->curr_block+3*ptr_size; /*lint !e679*/
-  sss->large_blocks = NULL;
-  sss->destructions = NULL;
 }  /* alloc_constexpr_stack_block */
 
 
+static inline void init_constexpr_stack(a_storage_stack_state  *sss,
+                                        an_alloc_seq_number    alloc_seq = 1)
 /*
-Initialize the given storage stack.
+Initialize the storage stack pointed to by sss with sequence number alloc_seq.
 */
-#define init_constexpr_stack(sss)                                            \
-{                                                                            \
-  (sss)->curr_block = NULL;                                                  \
-  alloc_constexpr_stack_block(sss);                                          \
-  (sss)->set_alloc_seq(1);                                                   \
-}
+{
+  sss->curr_block = NULL;
+  sss->large_blocks = NULL;
+  sss->destructions = NULL;
+  alloc_constexpr_stack_block(sss);
+  sss->set_alloc_seq(alloc_seq);
+}  /* init_constexpr_stack */
 
 
 
@@ -2629,6 +2630,12 @@ Release the storage stack pointed to by sss for reuse.
     sss->large_blocks = NULL;
   }  /* if */
   if (first_block != NULL) {
+    /* The stack need not have been rewound to its first block (e.g., when an
+       evaluation is abandoned): Find the first block, so that all the blocks
+       of the stack are freed. */
+    while (*(a_byte**)first_block != NULL) {
+      first_block = *(a_byte**)first_block;
+    }  /* while */
     if (free_stack_blocks != NULL) {
       /* Some blocks are already on the "free blocks" list.  Append those free
          blocks to those about to be freed. */
@@ -2689,8 +2696,13 @@ Add a block of storage (to parcel out) to the given storage stack.
   *(a_byte**)(sss->curr_block+2*ptr_size) = sss->top; /*lint !e679*/
   next_block = *(a_byte**)(sss->curr_block+ptr_size);
   if (next_block == NULL) {
-    /* The current block is the last block: Allocate a new one. */
+    /* The current block is the last block: Allocate a new one, and link it
+       after the current block, so that it is reused (rather than another
+       block allocated) when the stack grows again after it has been rewound
+       to the current block or an earlier one. */
+    a_byte  *prev_block = sss->curr_block;
     alloc_constexpr_stack_block(sss);
+    *(a_byte**)(prev_block+ptr_size) = sss->curr_block;
   } else {
     /* Reuse a previously-allocated block. */
     sss->curr_block = next_block;
@@ -3364,6 +3376,9 @@ result of calls to std::is_constant_evaluated().
   ips->is_variable_initializer = FALSE;
   ips->allow_reinterpret_cast = FALSE;
   ips->static_storage_ready = FALSE;
+  /* The first block of the static storage stack gets a null link to a
+     previous block from this (see release_constexpr_stack). */
+  ips->static_storage.curr_block = NULL;
   ips->side_effects_disabled = !relaxed_constexpr_allowed();
   ips->suspend_diag_list = FALSE;
   ips->input_error = FALSE;
@@ -3744,11 +3759,9 @@ when n_bytes is too large).
 */
 {
   if (!ips->static_storage_ready) {
-    /* This is the first time we are allocating static storage: Initialize 
-       the associated static storage stack. */
-    alloc_constexpr_stack_block(&(ips)->static_storage);
+    /* Initialize the static storage stack on first use. */
+    init_constexpr_stack(&ips->static_storage, /*alloc_seq=*/0);
     ips->static_storage_ready = TRUE;
-    ips->static_storage.set_alloc_seq(0);
   }  /* if */
   return alloc_bytes(ips, &ips->static_storage, n_bytes, storage_ptr);
 }  /* alloc_static_bytes */
@@ -5124,8 +5137,8 @@ within the given complete object).
         elem_size = value_bytes_for_type(ips, etp, &result);
         if (!result) goto done;
         for (k = 0; k<n_elems; k += 1) {
-          init_subobject_to_zero(ips, subobj, etp, complete_obj);
           mark_complete_class_object_if_needed(etp, subobj);
+          init_subobject_to_zero(ips, subobj, etp, complete_obj);
           subobj += elem_size;
         }  /* for */
       }
@@ -5158,8 +5171,8 @@ within the given complete object).
           a_type_ptr    ftp = skip_typerefs(fp->type);
           a_byte_count  offset;
           get_mapped_byte_count(&persistent_map, fp, offset);
-          init_subobject_to_zero(ips, subobj+offset, ftp, complete_obj);
           mark_complete_class_object_if_needed(ftp, subobj+offset);
+          init_subobject_to_zero(ips, subobj+offset, ftp, complete_obj);
         }  /* for */
         for (; bcp != NULL; bcp = bcp->next) {
           if (bcp->direct || bcp->is_virtual) {
@@ -5180,8 +5193,8 @@ within the given complete object).
           a_byte_count  offset;
           a_type_ptr    ftp = skip_typerefs(fp->type);
           get_mapped_byte_count(&persistent_map, fp, offset);
-          init_subobject_to_zero(ips, subobj+offset, ftp, complete_obj);
           mark_complete_class_object_if_needed(ftp, subobj+offset);
+          init_subobject_to_zero(ips, subobj+offset, ftp, complete_obj);
           /* Record the active field. */
           *(a_field_ptr*)subobj = fp;
         } else {
@@ -9096,15 +9109,19 @@ FALSE in that case.
 }  /* end_partial_construction */
 
 
-static a_boolean do_constexpr_init_variable(an_interpreter_state   *ips,
-                                            a_variable_ptr         vp,
-                                            a_byte                 *storage,
-                                            a_source_position      *pos)
+static a_boolean do_constexpr_init_variable(
+                                      an_interpreter_state   *ips,
+                                      a_variable_ptr         vp,
+                                      a_byte                 *storage,
+                                      a_source_position      *pos,
+                                      a_storage_stack_state  *enclosing = NULL)
 /*
-Evaluate the (dynamic) initializer of the given variable.  Return FALSE if an
-error occurs and use pos as the default position for recorded diagnostics.
-If storage is non-NULL, it points to the storage occupied by the variable;
-otherwise, this routine will look up that storage in ips->map.
+Evaluate the (dynamic) initializer of vp.  Return FALSE if an error occurs;
+use pos for diagnostics.  If storage is NULL, look up the variable in
+ips->map.  If enclosing is non-NULL, this initializer is part of a grouped
+full-expression: Leave its ordinary temporaries on the current stack and
+keep the variable's destruction and lifetime-extended temporaries in
+*enclosing.
 */
 {
   a_boolean              result = TRUE;
@@ -9125,14 +9142,16 @@ otherwise, this routine will look up that storage in ips->map.
       do_constexpr_fail(result);
       goto done;
     }  /* if */
-    save_storage_stack(ips, saved_stack_for_full_expr);
-    if (vp->extends_lifetime) {
-      /* Start a new stack for temporaries in this expression, but keep a
-         pointer to the original stack to allocate the lifetime-extended
-         temporary. */
-      init_constexpr_stack(&ips->storage_stack);
-      ips->storage_stack.set_alloc_seq(ips->curr_alloc_seq_number);
-      ips->extension_state = &saved_stack_for_full_expr;
+    if (enclosing == NULL) {
+      save_storage_stack(ips, saved_stack_for_full_expr);
+      if (vp->extends_lifetime) {
+        /* Separate the full-expression temporaries from the storage for
+           the lifetime-extended temporary. */
+        init_constexpr_stack(&ips->storage_stack, ips->curr_alloc_seq_number);
+        ips->extension_state = &saved_stack_for_full_expr;
+      }  /* if */
+    } else if (vp->extends_lifetime) {
+      ips->extension_state = enclosing;
     }  /* if */
     if (storage == NULL) {
       get_stack_bytes(ips, vp, storage);
@@ -9164,15 +9183,23 @@ otherwise, this routine will look up that storage in ips->map.
       ips->is_constant_evaluated = saved_is_constant_evaluated;
     }  /* if */
     if (vp->extends_lifetime) {
-      /* Release the ordinary storage stack blocks for this expression.
-         The large blocks will be released by the call to
-         restore_storage_stack below. */
-      release_constexpr_stack(&ips->storage_stack);
+      if (enclosing == NULL) {
+        /* The large blocks are released separately by
+           restore_storage_stack. */
+        release_constexpr_stack(&ips->storage_stack);
+      }  /* if */
       ips->extension_state = NULL;
     }  /* if */
-    restore_storage_stack(ips, saved_stack_for_full_expr, result);
+    if (enclosing == NULL) {
+      restore_storage_stack(ips, saved_stack_for_full_expr, result);
+    }  /* if */
     if (result && dip->destructor != NULL) {
-      result = register_destruction(ips, dip, tp, storage, storage, pos);
+      if (enclosing == NULL) {
+        result = register_destruction(ips, dip, tp, storage, storage, pos);
+      } else {
+        result = register_extended_destruction(ips, enclosing, dip, tp,
+                                               storage, storage, pos);
+      }  /* if */
     }  /* if */
   }  /* if */
 done:
@@ -10360,6 +10387,57 @@ result indicates whether evaluation completed normally.
 }  /* unmap_constexpr_scope_variables */
 
 
+static a_boolean is_grouped_initializer_block(a_block_ptr  block)
+/*
+Return TRUE if block is the synthetic block that groups the initializations
+of one full-expression.  The front end marks such a block as not allowing an
+implicit scope and gives it an expression temporary lifetime.
+*/
+{
+  return block->implicit_scope_not_allowed &&
+         block->lifetime != NULL &&
+         lifetime_is(block->lifetime, olk_expr_temporary);
+}  /* is_grouped_initializer_block */
+
+
+static a_boolean interpret_grouped_initializers(an_interpreter_state  *ips,
+                                                a_statement_ptr       stmt)
+/*
+Interpret the list of stmk_init statements starting at stmt as one full-
+expression.  Use a separate storage stack for temporaries; the variables being
+initialized belong to the enclosing stack.  Return TRUE on success.
+*/
+{
+  a_storage_stack_state  enclosing, temporaries;
+  a_boolean              result = TRUE;
+
+  save_storage_stack(ips, enclosing);
+  init_constexpr_stack(&ips->storage_stack, ips->curr_alloc_seq_number);
+  for (; stmt != NULL && result; stmt = stmt->next) {
+    a_variable_ptr  vp;
+    a_byte          *storage;
+    check_assertion(stmt->kind == stmk_init);
+    vp = stmt->variant.dynamic_init->variable;
+    temporaries = ips->storage_stack;
+    ips->storage_stack = enclosing;
+    storage = do_constexpr_alloc_variable(ips, vp, &result);
+    enclosing = ips->storage_stack;
+    ips->storage_stack = temporaries;
+    if (result) {
+      result = do_constexpr_init_variable(ips, vp, storage, &stmt->position,
+                                          &enclosing);
+    }  /* if */
+  }  /* for */
+  if (ips->storage_stack.destructions != NULL &&
+      (result || (!ips->failed && transfer_pending(ips)))) {
+    if (!perform_destructions(ips)) result = FALSE;
+  }  /* if */
+  release_constexpr_stack(&ips->storage_stack);
+  rewind_storage_stack(ips, enclosing);
+  return result;
+}  /* interpret_grouped_initializers */
+
+
 static void process_block_work(an_interpreter_state      *ips,
                                an_interpreter_work_item  *item)
 /*
@@ -10377,8 +10455,13 @@ statement that is or contains that label.
   a_statement_ptr  stmt;
 
   if (item->phase == iwp_start) {
+    a_block_ptr  block = block_stmt->variant.block.extra_info;
     local_storage = FALSE;
     stmt = block_stmt->variant.block.statements;
+    if (is_grouped_initializer_block(block)) {
+      result = interpret_grouped_initializers(ips, stmt);
+      goto done;
+    }  /* if */
     init_storage_stack_state_to_silence_GCC(item->variant.block.saved_stack);
     if (scope != NULL) {
       /* If local variables are going to be allocated (which will be done when
@@ -27446,15 +27529,24 @@ generated by the caller).
       result = FALSE;
     } else {
       a_constexpr_ptr_to_mem  *pm_value;
+      a_boolean               gnu_rules =
+                    op == bok_builtin_is_pointer_interconvertible_with_class;
       pm_value = (a_constexpr_ptr_to_mem*)arg_bytes;
       if (pm_value->is_ptr_to_mem_function ||
           pm_value->variant.field == NULL ||
-          pm_value->variant.field->offset != 0 ||
-          !class_symbol_supp(symbol_for(tp))->standard_layout) {
-        /* Non-standard-layout classes and pointer-to-member functions
-           elicit a "false" result.  If a field is designated but its
-           offset is not zero, its address is not "interconvertible"
-           with that of its parent object. */
+          (!class_symbol_supp(symbol_for(tp))->standard_layout &&
+           !(gnu_rules && is_union_type(tp))) ||
+          !is_pointer_interconvertible_member(
+                         tp, gnu_rules ? (a_field_ptr)NULL
+                                       : pm_value->variant.field,
+                         pm_member_type(pm_type), gnu_rules) ||
+          !field_is_at_offset_zero(pm_value->variant.field)) {
+        /* Non-standard-layout classes (including unions) and
+           pointer-to-member functions elicit a "false" result
+           ([meta.member]).  Otherwise, the object must be
+           pointer-interconvertible with the designated member, and so be at
+           offset zero.  The GNU builtin follows g++ instead (see
+           fold_is_pointer_interconvertible_with_class). */
         *(an_integer_value*)result_storage = zero_int;
       } else {
         *(an_integer_value*)result_storage = one_int;
@@ -37169,6 +37261,164 @@ done:
 }  /* interpret_bool_assertion */
 
 
+static a_boolean initialize_expansion_synthesized_variables(
+                                  an_interpreter_state  *ips,
+                                  a_variable_ptr        *synthesized_variables,
+                                  a_source_position     *pos)
+/*
+Allocate and initialize the NULL-terminated synthesized_variables in order.
+These precede the element blocks in the equivalent compound-statement.  pos is
+the default diagnostic position.  Return TRUE on success.
+*/
+{
+  a_boolean       result = TRUE;
+  a_variable_ptr  *vp;
+
+  for (vp = synthesized_variables; *vp != NULL && result; ++vp) {
+    a_byte  *storage = do_constexpr_alloc_variable(ips, *vp, &result);
+    if (result) {
+      mark_complete_object_initialized(storage);
+      result = do_constexpr_init_variable(ips, *vp, storage, pos);
+    }  /* if */
+  }  /* for */
+  return result;
+}  /* initialize_expansion_synthesized_variables */
+
+
+static a_boolean init_expansion_interpretation(
+                                  an_interpreter_state  *ips,
+                                  a_variable_ptr        *synthesized_variables,
+                                  a_source_position     *pos)
+/*
+Initialize *ips to evaluate the synthesized variables of an expansion
+statement at pos.  Return FALSE if interpretation is not available; in that
+case *ips is not initialized and must not be released.  synthesized_variables
+is used only to check that there is something to evaluate.
+*/
+{
+  a_boolean  result = TRUE;
+
+  if (!in_front_end
+#if DO_IL_LOWERING
+      || il_lowering_underway
+#endif /* DO_IL_LOWERING */
+                             ) {
+    result = FALSE;
+  } else {
+    if (trans_unit_initialization_needed) {
+      initialize_interpreter_data();
+      trans_unit_initialization_needed = FALSE;
+    }  /* if */
+    init_interpreter_state(ips, /*is_constant_evaluated=*/TRUE);
+    ips->position = *pos;
+    check_assertion(synthesized_variables != NULL &&
+                    synthesized_variables[0] != NULL);
+  }  /* if */
+  return result;
+}  /* init_expansion_interpretation */
+
+
+static a_boolean finish_expansion_interpretation(
+                                               an_interpreter_state  *ips,
+                                               a_boolean             result,
+                                               a_diag_list_ptr       diag_list)
+/*
+Finish the interpretation of expansion variables in *ips.  If result is TRUE,
+perform pending destructions and report any leftover allocations.  Transfer
+the diagnostics to *diag_list, release *ips, and return the possibly updated
+result.
+*/
+{
+  if (result && ips->storage_stack.destructions != NULL &&
+      !perform_destructions(ips)) {
+    result = FALSE;
+  }  /* if */
+  if (result && has_leftover_allocations(ips) &&
+      !ips->permit_leftover_dyn_alloc) {
+    report_leftover_allocations(ips);
+    do_constexpr_fail(result);
+  }  /* if */
+  *diag_list = ips->diag_list;
+  release_interpreter_state(ips);
+  return result;
+}  /* finish_expansion_interpretation */
+
+
+a_boolean interpret_expansion_synthesized_variables(
+                                     a_variable_ptr     *synthesized_variables,
+                                     a_source_position  *pos,
+                                     a_diag_list_ptr    diag_list)
+/*
+Evaluate the initialization and destruction of the NULL-terminated
+synthesized_variables in an isolated interpreter state.  Return TRUE if all
+initializations and destructions are constant expressions; otherwise return
+FALSE with diagnostics in *diag_list.  pos is the default diagnostic position.
+*/
+{
+  a_boolean             result;
+  an_interpreter_state  ips;
+
+  result = init_expansion_interpretation(&ips, synthesized_variables, pos);
+  if (result) {
+    result = initialize_expansion_synthesized_variables(&ips,
+                                                        synthesized_variables,
+                                                        pos);
+    result = finish_expansion_interpretation(&ips, result, diag_list);
+  }  /* if */
+  return result;
+}  /* interpret_expansion_synthesized_variables */
+
+
+a_boolean interpret_expansion_element_binding(
+                                     a_variable_ptr     *synthesized_variables,
+                                     a_variable_ptr     var,
+                                     a_source_position  *pos,
+                                     a_constant_ptr     result_con,
+                                     a_diag_list_ptr    diag_list)
+/*
+Evaluate the initialization and constant destruction of constexpr per-element
+variable var, with the NULL-terminated synthesized_variables initialized first
+in an isolated interpreter state.  On success, store the resulting value in
+result_con and return TRUE; otherwise return FALSE with diagnostics in
+*diag_list.  pos is the default diagnostic position.
+*/
+{
+  a_boolean             result;
+  an_interpreter_state  ips;
+
+  result = init_expansion_interpretation(&ips, synthesized_variables, pos);
+  if (result) {
+    /* Re-create the prefix in the isolated state for this element. */
+    result = initialize_expansion_synthesized_variables(&ips,
+                                                        synthesized_variables,
+                                                        pos);
+    if (result) {
+      if (cost_exceeded(&ips)) {
+        report_excessive_cost(&ips);
+        do_constexpr_fail(result);
+      } else {
+        a_byte  *storage = do_constexpr_alloc_variable(&ips, var, &result);
+        if (result) {
+          result = do_constexpr_init_variable(&ips, var, storage, pos);
+        }  /* if */
+        if (result) {
+          result = copy_interpreter_object_to_constant(&ips, storage, storage,
+                                                       var->type, result_con);
+          if (result && var->initializer.dynamic->destructor != NULL) {
+            /* Check constant destruction of var, not of the temporaries
+               and synthesized bindings used to initialize it. */
+            (void)mark_mutable_members_not_initialized(
+                            &ips, storage, skip_typerefs(var->type), storage);
+          }  /* if */
+        }  /* if */
+      }  /* if */
+    }  /* if */
+    result = finish_expansion_interpretation(&ips, result, diag_list);
+  }  /* if */
+  return result;
+}  /* interpret_expansion_element_binding */
+
+
 a_boolean interpret_expr(an_expr_node_ptr  expr,
                          a_boolean         is_constant_evaluated,
                          a_boolean         force_prvalue,
@@ -37627,8 +37877,7 @@ if the caller has determined that reinterpret_cast expressions can be folded
          expression and keep a pointer to the original stack to allocate the
          lifetime-extended temporary. */
       save_storage_stack(&ips, saved_stack_for_full_expr);
-      init_constexpr_stack(&ips.storage_stack);
-      ips.storage_stack.set_alloc_seq(ips.curr_alloc_seq_number);
+      init_constexpr_stack(&ips.storage_stack, ips.curr_alloc_seq_number);
       ips.extension_state = &saved_stack_for_full_expr;
       saved_storage = TRUE;
     }  /* if */

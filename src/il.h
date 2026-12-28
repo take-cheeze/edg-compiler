@@ -3355,6 +3355,14 @@ extern a_pragma_ptr find_assoc_pragma(char             *entity_ptr,
                                       a_scope_ptr      func_scope,
                                       a_pragma_ptr     prev_assoc_pragma);
 
+#if EXPENSIVE_CHECKING
+extern a_boolean is_last_pragma_of_assoc_list(
+                                       a_pragma_ptr     pp,
+                                       char             *entity_ptr,
+                                       an_il_entry_kind entity_kind,
+                                       a_scope_ptr      func_or_templ_scope);
+#endif /* EXPENSIVE_CHECKING */
+
 extern a_boolean operator_takes_lvalue_op1(an_expr_operator_kind op);
 
 extern a_boolean operator_takes_lvalue_op2(an_expr_operator_kind op);
@@ -4222,7 +4230,9 @@ extern void eliminate_variable_default_arg_object_lifetimes(
 extern void eliminate_unneeded_il_entries(a_scope_ptr scope);
 #endif /* MAINTAIN_NEEDED_FLAGS */
 
-extern void detach_dynamic_init_lifetimes(a_dynamic_init_ptr dip);
+extern void detach_dynamic_init_lifetimes(
+                                 a_dynamic_init_ptr  dip,
+                                 a_boolean           keep_destruction = FALSE);
 
 extern void attach_dynamic_init_lifetimes(
                                         an_object_lifetime_ptr parent,

@@ -8870,15 +8870,20 @@ logical column number.
     /* The location precedes the first multibyte character. */
     idx = 0;
   } else if (cached_logical_char_info_entries_used != 0 &&
-             (cached_logical_char_info_entries_used ==
-                                              logical_char_info_entries_used ||
-             (loc_in_line >=
+             cached_logical_char_info_entries_used <
+                                              logical_char_info_entries_used &&
+             loc_in_line >=
                 logical_char_info[cached_logical_char_info_entries_used - 1] &&
-              loc_in_line <
-                  logical_char_info[cached_logical_char_info_entries_used]))) {
+             loc_in_line <
+                  logical_char_info[cached_logical_char_info_entries_used]) {
     /* We saved the value of logical_char_info_entries_used at the start of
        the token and loc_in_line refers to a position after the saved entry
-       but before the one that follows it.  Use that value. */
+       but before the one that follows it.  Use that value.  The saved value
+       may be left over from an earlier source line (white space and
+       comments do not record a token start), so it is used only if it
+       designates entries of the current line.  (It cannot be the right
+       value if it is equal to logical_char_info_entries_used, because
+       loc_in_line precedes the last entry.) */
     idx = cached_logical_char_info_entries_used;
   } else {
     /* Find the entry in the logical_char_info array that is <= loc_in_line and
@@ -9112,10 +9117,13 @@ macro_line_loc_to_source_pos should be used when speed is critical.
         }  /* if */
       } else if (adj_loc_in_line == olmp->line_loc ||
                  (olmp->kind == olm_splice_whitespace &&
-                  last_splice_olmp != NULL &&
-                  olmp->line_loc == last_splice_olmp->line_loc)) {
-        /* This position matches the position in the current entry, so
-           the position we have is right. */
+                  olmp->line_loc == start_of_curr_phys_line)) {
+        /* This position matches the position in the current entry, or the
+           entry is for a white-space character following the "\" of the
+           line splice just processed (which is not represented in the
+           line), so the position we have is right.  (last_splice_olmp
+           cannot be used to identify that splice: it may designate a
+           splice further to the right, recorded by an earlier call.) */
       } else if (olmp->kind == olm_null) {
         /* Null (zero) character in source line. */
         /* Adjust for the fact that the escape sequence is bigger than the

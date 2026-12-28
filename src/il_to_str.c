@@ -117,6 +117,9 @@ Clear an output control block to default values.
   octl->output_name_reference     = NULL;
   octl->output_attributes         = NULL;
   octl->is_typedef_invisible      = NULL;
+#if BACK_END_IS_CP_GEN_BE
+  octl->can_use_collapsed_reference_spelling = NULL;
+#endif /* BACK_END_IS_CP_GEN_BE */
   octl->has_unprotected_gt_or_comma_operation = NULL;
   octl->expr_is_unusable          = NULL;
   octl->skip_implicit_steps       = NULL;
@@ -554,6 +557,7 @@ Output the indicated template argument in the way described by octl.
           octl->output_str(error_text(ec_undetermined_constant), octl);
         } else {
           a_boolean        need_parens, saved_local_expr_ref;
+          a_boolean        parenthesize_temp;
           an_expr_node_ptr expr, saved_expr;
           a_type_ptr       saved_type;
           check_assertion(con != NULL);
@@ -635,14 +639,20 @@ Output the indicated template argument in the way described by octl.
           if (expr != NULL && octl->skip_implicit_steps != NULL) {
             expr = octl->skip_implicit_steps(expr);
           }  /* if */
-          /* See whether we need parentheses around the argument to prevent
-             a ">" operator from being interpreted as the end of the
-             argument list or to ensure that an ellipsis applies to the
-             entire expression.  (enk_temp_init nodes are exempted because
-             parentheses are not needed and because older versions of g++
-             have a bug that causes errors compiling the resulting code if
-             parentheses are used in that context.) */
-          need_parens = octl->gen_compilable_code &&
+          /* Parentheses ensure that a temporary argument is parsed as an
+             expression ("(T())"), not as a function type ("T()").  With
+             PARENS_IN_IL, eok_parens nodes preserve those parentheses;
+             otherwise, use the temporary's is_parenthesized flag.  Add extra
+             parentheses only to protect a ">" or comma operator, or to make an
+             ellipsis apply to the entire expression.  Redundant parentheses
+             around a temporary, an aggregate constant, or a template parameter
+             name in a pack expansion must be suppressed: they are rejected by
+             older versions of g++, and in some cases by MSVC and clang,
+             compiling the generated code. */
+          parenthesize_temp = !PARENS_IN_IL && octl->gen_compilable_code &&
+                              expr != NULL && node_is(expr, enk_temp_init) &&
+                              expr->is_parenthesized;
+          need_parens = !parenthesize_temp && octl->gen_compilable_code &&
                         (octl->has_unprotected_gt_or_comma_operation == NULL ||
                          octl->has_unprotected_gt_or_comma_operation(expr) ||
                          (tap->is_pack &&
@@ -653,6 +663,7 @@ Output the indicated template argument in the way described by octl.
                                (node_constant_is(expr, ck_template_param) &&
                                 tpck_is(node_constant(expr),
                                         tpck_param))))))));
+          if (parenthesize_temp) octl->output_str("(", octl);
           if (is_any_reference_type(con->type)) {
             /* A reference parameter.  Display specially -- one level of
                indirection must be removed. */
@@ -684,6 +695,7 @@ Output the indicated template argument in the way described by octl.
             form_constant(con, need_parens, octl);
             con->implicit_cast = saved_implicit_cast;
           }  /* if */
+          if (parenthesize_temp) octl->output_str(")", octl);
           con->expr = saved_expr;
           con->local_expr_ref = saved_local_expr_ref;
           con->type = saved_type;
@@ -2512,8 +2524,12 @@ by octl.
       form_tag_reference(type, octl);
       break;
     case tk_typeref:
-      /* A typeref here should be a typedef or a typeref-based type
-         operator. */
+#if BACK_END_IS_CP_GEN_BE
+      if (is_for_cp_gen_be(octl) &&
+          type_has_collapsed_reference_spelling(type)) {
+        octl->output_name((char*)type, iek_type);
+      } else
+#endif /* BACK_END_IS_CP_GEN_BE */
       if (is_type_operator_to_be_rendered(type, octl) &&
           octl->gen_compilable_code && octl->output_name != NULL &&
           typeref_is_type_operator(type, /*include_traits=*/TRUE)) {
@@ -2864,7 +2880,7 @@ by octl.
 }  /* form_type_specifier */
 
 
-static inline a_boolean typedef_is_invisible(
+a_boolean typedef_is_invisible(
                           a_type_ptr                            type,
                           a_type_ptr                            *resolved_type,
                           a_boolean                             suppress_const,
@@ -3118,6 +3134,23 @@ portable).
   return render;
 }  /* is_type_operator_to_be_rendered */
 
+#if BACK_END_IS_CP_GEN_BE
+
+static a_boolean render_collapsed_reference(
+                                   a_type_ptr                            type,
+                                   an_il_to_str_output_control_block_ptr octl)
+/*
+Return TRUE if the back end can emit the written form of a collapsed
+reference.  Otherwise both parts of its declarator use the underlying type.
+*/
+{
+  return is_for_cp_gen_be(octl) &&
+         type_has_collapsed_reference_spelling(type) &&
+         octl->can_use_collapsed_reference_spelling != NULL &&
+         octl->can_use_collapsed_reference_spelling(type);
+}  /* render_collapsed_reference */
+
+#endif /* BACK_END_IS_CP_GEN_BE */
 #if GNU_EXTENSIONS_ALLOWED && C99_IL_EXTENSIONS_SUPPORTED
 
 a_type_ptr complex_type_needs_modification(a_type_ptr   orig_type,
@@ -3257,7 +3290,11 @@ if FTO_SUPPRESS_SPECIFIERS is TRUE, suppress generation of the type specifiers
         break;
       }  /* if */
     } else if (resolved_type == NULL &&
-               is_type_operator_to_be_rendered(type, octl)) {
+               (is_type_operator_to_be_rendered(type, octl)
+#if BACK_END_IS_CP_GEN_BE
+                || render_collapsed_reference(type, octl)
+#endif /* BACK_END_IS_CP_GEN_BE */
+               )) {
       /* A type operator that should be rendered in its original form
          (instead of rendering the underlying type). */
       break;
@@ -3553,6 +3590,13 @@ handle_specifiers_type:
       }  /* if */
       /* Put out a trailing space if required. */
       if (need_trailing_space) octl->output_str(" ", octl);
+#if BACK_END_IS_CP_GEN_BE
+    } else if (is_for_cp_gen_be(octl) &&
+               type_has_collapsed_reference_spelling(type)) {
+      /* The preceding declarator supplied the common base type. */
+      octl->output_str(is_typeref_kind(type, trk_collapsed_rvalue_reference) ?
+                       "&&" : "&", octl);
+#endif /* BACK_END_IS_CP_GEN_BE */
     }  /* if */
   }  /* if */
 #if NEAR_AND_FAR_ALLOWED
@@ -3934,7 +3978,11 @@ If options contains FTO_SUPPRESS_CONST, suppress generation of top-level
         break;
       }  /* if */
     } else if (resolved_type == NULL &&
-               is_type_operator_to_be_rendered(type, octl)) {
+               (is_type_operator_to_be_rendered(type, octl)
+#if BACK_END_IS_CP_GEN_BE
+                || render_collapsed_reference(type, octl)
+#endif /* BACK_END_IS_CP_GEN_BE */
+               )) {
       /* A type operator that should be rendered in its original form
          (instead of rendering the underlying type). */
       break;
@@ -4949,6 +4997,29 @@ ck_address constant).  Do the output in the way described by octl.
 }  /* form_typeid_reference */
 
 
+static a_boolean is_generated_empty_struct_object_type(a_type_ptr type)
+/*
+Return TRUE if type is a struct generated by the C-generating back end as
+an empty struct, or an array of such structs.  Such a type has size zero in
+the generated code, so address offsets into it cannot be expressed by
+subscripting or by pointer arithmetic on the type; they must be added as
+char offsets.
+*/
+{
+  a_boolean result = FALSE;
+#if BACK_END_IS_C_GEN_BE
+  type = f_skip_typerefs(type);
+  if (is_array_type(type)) {
+    type = f_skip_typerefs(underlying_array_element_type(type));
+  }  /* if */
+  result = type->generated_as_empty_struct;
+#else /* !BACK_END_IS_C_GEN_BE */
+  (void)type;
+#endif /* BACK_END_IS_C_GEN_BE */
+  return result;
+}  /* is_generated_empty_struct_object_type */
+
+
 static a_type_ptr static_unknown_type(void)
 /*
 Return a pointer to an unknown type.  Don't do allocation, because that is not
@@ -5238,6 +5309,12 @@ parentheses are not needed.
         if (proper_type && will_use_as_addr) {
           *formed_useful_lvalue = TRUE;
           *type_decay_used = TRUE;
+          break;
+        } else if (*offset != 0 &&
+                   is_generated_empty_struct_object_type(unqual_type)) {
+          /* The elements have size zero in the generated code, so the
+             offset cannot be reached by subscripting.  Give up and let the
+             caller add the offset as a char offset. */
           break;
         } else {
           /* Add a subscripting operation. */
@@ -5606,7 +5683,8 @@ precedence confusion.  Do the output in the way described by octl.
     if (!form_lvalue) {
       a_targ_ptrdiff_t size =
                         (a_targ_ptrdiff_t)f_skip_typerefs(achieved_type)->size;
-      if (size != 0 && (offset % size) == 0) {
+      if (size != 0 && (offset % size) == 0 &&
+          !is_generated_empty_struct_object_type(achieved_type)) {
         need_char_star_cast = FALSE;
         offset /= size;
       }  /* if */
@@ -7616,8 +7694,16 @@ do_sizeof_cases:
     case ck_designator:
       if (constant->variant.designator.is_field_designator) {
         a_const_char  *name;
+        a_boolean     render_direct_init = FALSE;
         if (constant->variant.designator.is_generic) {
           name = constant->variant.designator.variant.field_name;
+#if BACK_END_IS_CP_GEN_BE
+          /* Generic direct-initializers retain their braces.  A resolved
+             initializer may have been folded to a scalar constant. */
+          render_direct_init =
+                        constant->variant.designator.uses_direct_init_syntax &&
+                        octl->gen_compilable_code;
+#endif /* BACK_END_IS_CP_GEN_BE */
         } else {
           name = unmangled_name_of(&constant->variant.designator.variant.field
                                             ->source_corresp);
@@ -7625,10 +7711,9 @@ do_sizeof_cases:
 #if BACK_END_IS_CP_GEN_BE
         if (il_header.source_language == sl_Cplusplus &&
             gcc_or_clang_is_generated_code_target &&
-            octl->gen_compilable_code) {
-          /* g++ does not accept the C99 syntax for designated initializers
-             but does accept a nonstandard variant:
-                 struct S s = { m: 0 }; */
+            octl->gen_compilable_code && !render_direct_init) {
+          /* Older g++ versions accept "m: 0" instead of the C99 syntax.
+             That form cannot express direct-list initialization. */
           check_assertion(name != NULL);
           octl->output_str(name, octl);
           octl->output_str(": ", octl);
@@ -7648,7 +7733,9 @@ do_sizeof_cases:
           } else {
             octl->output_str(name, octl);
           }  /* if */
-          octl->output_str(" = ", octl);
+          if (!render_direct_init) {
+            octl->output_str(" = ", octl);
+          }  /* if */
         }  /* if */
       } else {
         octl->output_str("[", octl);

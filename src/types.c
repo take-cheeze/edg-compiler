@@ -814,6 +814,26 @@ when bool_is_keyword is FALSE (which, among other times, means when in C mode).
 }  /* is_bool_type */
 
 
+#if !STANDALONE_UTILITY_PROGRAM
+
+a_type_ptr explicit_enum_underlying_type(a_type_ptr enum_type)
+/*
+Return the explicitly specified underlying type of enum_type, or NULL if
+there is no explicit base.  enum_type must be an enumeration type with no
+typerefs.  Ignore cv-qualification without changing the base recorded in the
+IL for source reproduction.
+*/
+{
+  a_type_ptr  base_type = integer_type_supp(enum_type)->base_type;
+
+  return base_type != NULL
+             ? remove_qualifiers(base_type, TQ_CONST | TQ_VOLATILE)
+             : NULL;
+}  /* explicit_enum_underlying_type */
+
+#endif /* !STANDALONE_UTILITY_PROGRAM */
+
+
 a_boolean enum_has_bool_underlying_type(a_type_ptr tp)
 /*
 Return TRUE if the given type is an enumeration type whose fixed underlying
@@ -2223,6 +2243,100 @@ trivially copyable.
 }  /* class_fields_are_trivially_copyable */
 
 
+static a_boolean special_members_are_of_same_kind(a_symbol_ptr  sym1,
+                                                  a_symbol_ptr  sym2)
+/*
+sym1 and sym2 are member functions that are both copy/move constructors or
+both copy/move assignment operators of the same class.  Return TRUE if they
+are of the same kind (N5046 [special]/5): they have the same first parameter
+type and, for assignment operators, the same cv-qualifiers and ref-qualifier.
+Unlike a comparison of the function types, this ignores return types and
+exception specifications.
+*/
+{
+  a_type_ptr        rtp1 = skip_typerefs(sym1->variant.routine.ptr->type),
+                    rtp2 = skip_typerefs(sym2->variant.routine.ptr->type);
+  a_param_type_ptr  ptp1 = first_nonobject_param(rtp1),
+                    ptp2 = first_nonobject_param(rtp2);
+  a_boolean         expl_this1 = has_explicit_this_parameter(rtp1),
+                    expl_this2 = has_explicit_this_parameter(rtp2);
+  a_boolean         result;
+
+  if (ptp1 == NULL || ptp2 == NULL ||
+      !identical_types(ptp1->type, ptp2->type)) {
+    result = FALSE;
+  } else if (expl_this1 || expl_this2) {
+    /* The types of explicit object parameters carry the cv-qualifiers and
+       ref-qualifier. */
+    result = expl_this1 && expl_this2 &&
+             identical_types(function_type_params(rtp1)->type,
+                             function_type_params(rtp2)->type);
+  } else {
+    result = rout_type_supp(rtp1)->qualifiers ==
+                                         rout_type_supp(rtp2)->qualifiers &&
+             rout_type_supp(rtp1)->ref_qualifiers ==
+                                         rout_type_supp(rtp2)->ref_qualifiers;
+  }  /* if */
+  return result;
+}  /* special_members_are_of_same_kind */
+
+
+a_boolean is_masked_special_member(a_symbol_ptr  sym,
+                                   a_symbol_ptr  member_set)
+/*
+sym is a copy/move constructor or a copy/move assignment operator of a class,
+and member_set is the constructor or assignment operator symbol of that class
+(possibly an overloaded function symbol).  Return TRUE if sym is not eligible
+(N5046 [special]/6) because member_set includes a special member function of
+the same kind whose constraints are satisfied and that is more constrained
+than sym.  For example, in
+    template<typename T> struct X {
+      X(X const&) noexcept;              // (1)
+      X(X const&) requires true = default;
+    };
+copy constructor (1) of X<int> is masked.
+*/
+{
+  a_boolean     result = FALSE, is_list;
+  a_symbol_ptr  fund_sym = fundamental_symbol_of(sym), other;
+
+  if (member_set != NULL && symbol_is(member_set, sk_overloaded_function)) {
+    is_list = TRUE;
+    member_set = member_set->variant.overloaded_function.symbols;
+  } else {
+    is_list = FALSE;
+  }  /* if */
+  for (; !result && member_set != NULL;
+       member_set = is_list ? member_set->next : NULL) {
+    a_routine_ptr         rp;
+    a_type_qualifier_set  tqs;
+    a_boolean             is_move;
+    other = fundamental_symbol_of(member_set);
+    if (other == fund_sym || !symbol_is(other, sk_member_function)) continue;
+    rp = other->variant.routine.ptr;
+    if (trailing_requires_clause(rp) == NULL) {
+      /* An unconstrained function is not more constrained than sym. */
+    } else if (rp->is_deleted &&
+               ((gpp_mode && !clang_mode) || microsoft_mode)) {
+      /* GCC and Microsoft don't let a deleted function mask another. */
+    } else if (special_kind_is(rp, sfk_constructor)
+                 ? !is_copy_constructor(rp, (a_type_ptr)NULL,
+                                        (a_type_qualifier_set*)NULL,
+                                        /*include_move_ctors=*/TRUE,
+                                        /*is_declarative_context=*/TRUE)
+                 : !routine_is_copy_or_move_assign_operator(rp, &tqs,
+                                                            &is_move)) {
+      /* Not a copy/move function. */
+    } else if (special_members_are_of_same_kind(other, fund_sym) &&
+               !(in_front_end && is_ineligible(other)) &&
+               compare_constraints(other, fund_sym) > 0) {
+      result = TRUE;
+    }  /* if */
+  }  /* for */
+  return result;
+}  /* is_masked_special_member */
+
+
 a_boolean is_trivially_copyable_type(a_type_ptr tp)
 /*
 Return TRUE if the given type is trivially copyable.
@@ -2262,9 +2376,11 @@ Return TRUE if the given type is trivially copyable.
           !(tp->variant.class_struct_union.any_volatile_member &&
             microsoft_mode && microsoft_version <= 1910)) {
         a_symbol_ptr  sym;
-        a_boolean     is_list, has_trivial_copy_function = FALSE;
+        a_boolean     is_list, has_trivial_copy_function = FALSE,
+                      has_nondeleted_trivial_copy_function = FALSE,
+                      any_masked = FALSE;
         Small_dyn_array<a_symbol_ptr, 5>
-                      trivials, nontrivials;
+                      nontrivials;
         result = TRUE;
         /* Check for eligible nontrivial copy/move constructors. */
         sym = cssp->constructor;
@@ -2282,40 +2398,43 @@ Return TRUE if the given type is trivially copyable.
              have no constructors where construction by bitwise copy is allowed
              as if they have a trivial copy constructor. */
           has_trivial_copy_function = TRUE;
+          has_nondeleted_trivial_copy_function = TRUE;
         }  /* if */
         /* Collect eligible trivial and nontrivial copy/move constructors. */
         for (; sym != NULL; sym = is_list ? sym->next : NULL) {
           a_routine_ptr	    rp;
-          a_param_type_ptr  ptp;
-          a_boolean         one_param;
           if (symbol_is(sym, sk_function_template)) continue;
           check_assertion(symbol_is(sym, sk_member_function));
-          if (in_front_end && is_ineligible(sym)) continue;
+          /* Only the constraints of copy/move constructors are checked:
+             Checking those of other constructors could cause unexpected
+             instantiations. */
           rp = sym->variant.routine.ptr;
           if (rp->is_trivial_copy_function) {
+            if (in_front_end && is_ineligible(sym)) continue;
             /* Having a trivial copy function is necessary (but not sufficient)
                to make the type trivially copyable. */
             has_trivial_copy_function = TRUE;
-            trivials.push_back(sym);
+            if (!rp->is_deleted && !has_nondeleted_trivial_copy_function &&
+                !is_masked_special_member(sym, cssp->constructor)) {
+              has_nondeleted_trivial_copy_function = TRUE;
+            }  /* if */
             continue;
           } else if (rp->is_deleted && !ms_version_is(<1927)) {
             /* Deleted copy functions don't affect trivial copyability. */
             continue;
           }  /* if */
-          ptp = function_type_params(rp->type);
-          one_param = ptp != NULL &&
-                      (ptp->next == NULL || ptp->has_default_arg);
-          /* Identify nontrivial copy/move constructors, which often make the
-             type not trivially copyable. */
-          if (one_param &&
-              is_copy_constructor(rp, tp, (a_type_qualifier_set*)NULL,
+          /* Identify nontrivial copy/move constructors (including ones with
+             defaulted parameters after the first), which often make the type
+             not trivially copyable. */
+          if (is_copy_constructor(rp, tp, (a_type_qualifier_set*)NULL,
                                   /*include_move_ctors=*/TRUE,
-                                  /*is_declarative_context=*/TRUE)) {
+                                  /*is_declarative_context=*/TRUE) &&
+              !(in_front_end && is_ineligible(sym))) {
             nontrivials.push_back(sym);
           }  /* if */
         }  /* for */
-        /* Check that any nontrivial candidate is less constrained than a
-           matching trivial candidate.  For example:
+        /* Check that any nontrivial candidate is masked by a more constrained
+           candidate of the same kind.  For example:
                template<typename T> concept C = true;
                template<typename T> concept D = C<T> && true;
                template<typename T> struct X {
@@ -2326,27 +2445,13 @@ Return TRUE if the given type is trivially copyable.
            Copy constructor (1) is nontrivial, but the defaulted constructor
            is trivial and its constraint subsumes that of (1), thereby making
            (1) neutral in the determination of trivial copyability.  */
-        if (trivials.is_empty() && !nontrivials.is_empty()) {
-          result = FALSE;
-          goto done;
-        } else {
-          for (a_symbol_ptr  nontrivial: nontrivials) {
-            a_boolean  masked_nontrivial = FALSE;
-            for (a_symbol_ptr trivial: trivials) {
-              if (compare_constraints(trivial, nontrivial) > 0 &&
-                  identical_types(nontrivial->variant.routine.ptr->type,
-                                  trivial->variant.routine.ptr->type)) {
-                /* This nontrivial candidate is "masked" by a more constrained
-                   trivial candidate. */
-                masked_nontrivial = TRUE;
-              }  /* if */
-            }  /* for */
-            if (!masked_nontrivial) {
-              result = FALSE;
-              goto done;
-            }  /* if */
-          }  /* for */
-        }  /* if */
+        for (a_symbol_ptr  nontrivial: nontrivials) {
+          if (!is_masked_special_member(nontrivial, cssp->constructor)) {
+            result = FALSE;
+            goto done;
+          }  /* if */
+          any_masked = TRUE;
+        }  /* for */
         if (result) {
           /* Now check for assignment operators.  Unlike the copy/move
              constructor, there is currently no quick way to eliminate the
@@ -2358,7 +2463,6 @@ Return TRUE if the given type is trivially copyable.
           } else {
             is_list = FALSE;
           }  /* if */
-          trivials.clear();
           nontrivials.clear();
           for (; sym != NULL; sym = is_list ? sym->next : NULL) {
             a_routine_ptr         rp;
@@ -2366,62 +2470,66 @@ Return TRUE if the given type is trivially copyable.
             a_type_qualifier_set  tqs;
             a_symbol_ptr          fund_sym = fundamental_symbol_of(sym);
             if (symbol_is(fund_sym, sk_function_template)) continue;
-            if (symbol_is(sym, sk_projection) &&
-                sym->variant.projection.fund_sym_is_nonreal_member) {
-              /* A using-declaration that names an assignment operator
-                 through a dependent qualified name, as in
+            if (symbol_is(sym, sk_projection)) {
+              /* A using-declaration that names a base class assignment
+                 operator, as in
                      template<class T> struct D : B<T> {
-                       using B<T>::type::operator=;
+                       using B<T>::operator=;
                      };
-                 contributes a projection whose fundamental symbol stands for
-                 a member of a nonreal class rather than a member function.
-                 Nothing is known about such an operator, so it can neither
-                 establish nor rule out trivial copyability. */
+                 contributes a projection.  The operator it names is not a
+                 copy/move assignment operator of this class, so it neither
+                 establishes nor rules out trivial copyability.  (For a name
+                 like "B<T>::type::operator=", the fundamental symbol of the
+                 projection may stand for a member of a nonreal class rather
+                 than a member function.) */
               continue;
             }  /* if */
             check_assertion(symbol_is(fund_sym, sk_member_function)); 
+            /* As for constructors, only the constraints of copy/move
+               assignment operators are checked. */
             rp = fund_sym->variant.routine.ptr;
             if (rp->is_trivial_copy_function) {
+              if (in_front_end && is_ineligible(fund_sym)) continue;
               /* Having a trivial copy function is necessary (but not
                  sufficient) to make the type trivially copyable. */
               has_trivial_copy_function = TRUE;
-              trivials.push_back(sym);
+              if (!rp->is_deleted && !has_nondeleted_trivial_copy_function &&
+                  !is_masked_special_member(sym, cssp->assignment_operator)) {
+                has_nondeleted_trivial_copy_function = TRUE;
+              }  /* if */
               continue;
             } else if (rp->is_deleted && !ms_version_is(<1927)) {
               /* Deleted copy functions don't affect trivial copyability. */
               continue;
             } else if (routine_is_copy_or_move_assign_operator(
-                                                        rp, &tqs, &is_move)) {
+                                                        rp, &tqs, &is_move) &&
+                       !(in_front_end && is_ineligible(fund_sym))) {
               nontrivials.push_back(sym);
-              break;
             }  /* if */
           }  /* for */
         }  /* if */
         if (!has_trivial_copy_function) {
           result = FALSE;
         }  /* if */
-        /* Check that any nontrivial candidate is less constrained than a
-           matching trivial candidate. */
-        if (trivials.is_empty() && !nontrivials.is_empty()) {
+        /* Check that any nontrivial candidate is masked by a more constrained
+           candidate of the same kind. */
+        for (a_symbol_ptr  nontrivial: nontrivials) {
+          if (!is_masked_special_member(nontrivial,
+                                        cssp->assignment_operator)) {
+            result = FALSE;
+            goto done;
+          }  /* if */
+          any_masked = TRUE;
+        }  /* for */
+        if (any_masked && !has_nondeleted_trivial_copy_function &&
+            !clang_mode) {
+          /* Like GCC and Clang, a class whose copy/move functions are all
+             deleted is treated as trivially copyable if they are trivial.
+             But neither masked nor deleted functions are eligible, so if the
+             only nontrivial ones are masked, the class must have a nondeleted
+             trivial copy/move function that is not masked either (except for
+             Clang, which treats the masked functions like deleted ones). */
           result = FALSE;
-          goto done;
-        } else {
-          for (a_symbol_ptr  nontrivial: nontrivials) {
-            a_boolean  masked_nontrivial = FALSE;
-            for (a_symbol_ptr trivial: trivials) {
-              if (compare_constraints(trivial, nontrivial) > 0 &&
-                  identical_types(nontrivial->variant.routine.ptr->type,
-                                  trivial->variant.routine.ptr->type)) {
-                /* This nontrivial candidate is "masked" by a more constrained
-                   trivial candidate. */
-                masked_nontrivial = TRUE;
-              }  /* if */
-            }  /* for */
-            if (!masked_nontrivial) {
-              result = FALSE;
-              goto done;
-            }  /* if */
-          }  /* for */
         }  /* if */
         if (result && clang_mode &&
             tp->variant.class_struct_union.any_const_member) {
@@ -3634,18 +3742,17 @@ diagnostic in error cases.  error_pos is the position to use for diagnostics
     case trk_is_underlying_type:
       if (is_enum_type(tp)) {
         /* Extract the underlying integral type. */
-        an_integer_type_supplement_ptr  itsp;
         result = skip_typerefs(tp);
-        itsp = integer_type_supp(result);
         if (result->incomplete) {
           if (diagnostic_should_be_issued) {
             pos_ty_error(ec_incomplete_type_not_allowed, error_pos, tp);
           }  /* if */
           result = error_type();
         } else if (result->variant.integer.has_explicit_enum_base) {
-          result = itsp->base_type;
+          result = explicit_enum_underlying_type(result);
 #if GNU_EXTENSIONS_ALLOWED
-        } else if (itsp->underlying_type_should_use_unsigned) {
+        } else if (integer_type_supp(result)->
+                                         underlying_type_should_use_unsigned) {
           /* Usually, the underlying type of an enum type corresponds to
              the integer type the enum type promotes to.  In GCC that is
              not the case, and "int_kind" represents the integer kind
@@ -5129,6 +5236,114 @@ identical to base_class_type.  Return NULL if none is found.
 }  /* find_direct_base_class_of */
 
 #if !STANDALONE_UTILITY_PROGRAM
+
+a_boolean is_pointer_interconvertible_member(a_type_ptr  class_type,
+                                             a_field_ptr field,
+                                             a_type_ptr  member_type,
+                                             a_boolean   gnu_rules)
+/*
+class_type is a standard-layout class type, or a union if gnu_rules is TRUE.
+Look for a non-static data member with which each object of type class_type
+is pointer-interconvertible ([basic.compound]): the first non-static data
+member of a non-union class, or any member of a union, looking through
+anonymous unions and structs (if they are standard-layout or unions) and
+through the base class that declares the members.  If field is non-NULL,
+return TRUE if field is such a member.  Otherwise, return TRUE if such a
+member has the type member_type (ignoring cv-qualifiers).  Fields added by IL
+lowering (e.g., for base classes) are ignored, so class_type can have been
+lowered.  An unnamed bit-field is not a member, but if gnu_rules is TRUE it
+is treated as one that never matches, as g++ does: a member that follows it
+in a non-union class is not the first member.  The caller checks that the
+member is at offset zero, since an unnamed bit-field can precede the first
+member.
+*/
+{
+  a_boolean        found = FALSE, member_seen = FALSE;
+  a_field_ptr      fp;
+  a_base_class_ptr bcp;
+
+  class_type = skip_typerefs(class_type);
+  /* For a non-union class, only the first member is considered. */
+  for (fp = class_type->variant.class_struct_union.field_list;
+       fp != NULL && !found && (is_union_type(class_type) || !member_seen);
+       fp = fp->next) {
+    if (fp->compiler_generated && !fp->is_anonymous_parent_object) {
+      /* Not a member: a compiler-generated field other than the parent
+         object of an anonymous union or struct (e.g., a field added by IL
+         lowering for a base class). */
+    } else if (fp->is_bit_field && fp->source_corresp.name == NULL) {
+      /* An unnamed bit-field, which is not a member (but blocks the
+         following members under the g++ rules). */
+      if (gnu_rules) member_seen = TRUE;
+    } else {
+      member_seen = TRUE;
+      if (field != NULL ? fp == field
+                        : identical_types_ignoring_qualifiers(fp->type,
+                                                              member_type)) {
+        found = TRUE;
+      } else if (fp->is_anonymous_parent_object &&
+                 (is_union_type(fp->type) ||
+                  class_symbol_supp(symbol_for(skip_typerefs(fp->type)))->
+                                                           standard_layout)) {
+        found = is_pointer_interconvertible_member(fp->type, field,
+                                                   member_type, gnu_rules);
+      }  /* if */
+    }  /* if */
+  }  /* for */
+  if (!member_seen && !is_union_type(class_type)) {
+    /* The class has no non-static data members of its own, so they are all
+       declared in one of its base classes, each of which is
+       pointer-interconvertible with the object. */
+    for (bcp = base_classes_of(class_type);
+         bcp != NULL && !found;
+         bcp = bcp->next) {
+      if (bcp->direct) {
+        found = is_pointer_interconvertible_member(bcp->type, field,
+                                                   member_type, gnu_rules);
+      }  /* if */
+    }  /* for */
+  }  /* if */
+  return found;
+}  /* is_pointer_interconvertible_member */
+
+
+a_boolean field_is_at_offset_zero(a_field_ptr field)
+/*
+Return TRUE if field is at offset zero in its class, including the offsets of
+the anonymous unions and structs that contain it, if any.
+*/
+{
+  a_boolean                   at_zero = TRUE;
+  a_type_ptr                  field_class;
+  a_class_type_supplement_ptr ctsp;
+  a_symbol_ptr                field_sym;
+
+  while (at_zero) {
+    if (field->offset != 0) {
+      at_zero = FALSE;
+    } else {
+      field_class = parent_class_of(field);
+      ctsp = class_type_supp(field_class);
+      if (field_class->
+                   variant.class_struct_union.is_nonstd_anonymous_union_type) {
+        /* A nonstandard anonymous union or anonymous struct: continue with
+           the field that is its parent object. */
+        field_sym = symbol_for(field)->variant.field.anonymous_parent_object;
+        check_assertion(field_sym != NULL &&
+                        field_sym->kind == (a_symbol_kind)sk_field);
+        field = field_sym->variant.field.ptr;
+      } else if (ctsp->anonymous_union_kind ==
+                                          (an_anonymous_union_kind)auk_field) {
+        /* A standard anonymous union: continue with its field. */
+        field = ctsp->anonymous_union_field;
+      } else {
+        break;
+      }  /* if */
+    }  /* if */
+  }  /* while */
+  return at_zero;
+}  /* field_is_at_offset_zero */
+
 
 a_boolean is_on_any_derivation_of(a_base_class_ptr  bcp,
                                   a_base_class_ptr  ref_bcp)
@@ -11109,17 +11324,17 @@ weird Microsoft-mode handling of the __unaligned and __restrict qualifiers).
         }  /* if */
         dest_type = pm_member_type(dest_type);
         source_type = pm_member_type(source_type);
-      } else if (!gpp_version_is(<80000) && !clang_mode &&
-                 !ms_version_is(>= 1914) &&
+      } else if (!gpp_version_is(<80000) && !clang_version_is(<70000) &&
+                 !ms_version_is(<1914) && (!microsoft_mode || cpp17_mode) &&
                  is_array(source_type) && is_array(dest_type)) {
         /* N4261 reworked qualification conversions to include arrays (thereby
-           resolving Core issue 330).  GCC versions prior to 8.x, Clang, and
-           (some versions of) MSVC do not appear to implement that yet.
-           P0338R4 (in C++20) adjusted this further to allow conversions from
-           arrays with known bounds to arrays with unknown bounds. */
+           resolving Core issue 330).  Some emulated compilers support this
+           only in certain language modes.  P0388R4 (in C++20) adjusted this
+           further to allow conversions from arrays with known bounds to
+           arrays with unknown bounds. */
         if (!identical_array_type_level(source_type, dest_type) &&
-            !(cpp20_mode && !has_unknown_specified_bound(dest_type) &&
-              dest_type->variant.array.variant.number_of_elements == 0)) {
+            !(cpp20_mode && !clang_version_is(<140000) &&
+              array_type_has_no_bound(dest_type))) {
           same = FALSE;
           break;
         }  /* if */
@@ -11813,6 +12028,7 @@ operators), 3.3.15 (?: operator), and 3.3.16.1 (simple assignment).
           }  /* if */
           qualifiers_checked = TRUE;
         } else if ((!suppress_extensions || any_cfront_mode()) &&
+                   !gpp_mode &&
                     same_type_with_added_qualifiers(
                            source_type_pointed_to,
                            dest_type_pointed_to,
@@ -11824,7 +12040,9 @@ operators), 3.3.15 (?: operator), and 3.3.16.1 (simple assignment).
              "int **" -> "const int **".  This is similar to the qualification
              conversion that is checked above, except that a few additional
              cases are accepted.  These are cases that are not const-safe,
-             so a warning is issued in most modes.  This is an extension. */
+             so a warning is issued in most modes.  This is an extension,
+             which is not provided in GNU and Clang modes since GCC and Clang
+             reject such conversions. */
           okay = TRUE;
           std_conv->nontrivial_conversion = FALSE;
           std_conv->type_qualifiers_added = qualifiers_added;
@@ -13381,7 +13599,7 @@ See conversion_possible.
              is a promotion, and is preferred over other kinds of promotions.
              (See core issue 1601 and [conv.prom]/4 in N4659.)  Not all
              versions of Clang and GCC implemented this. */
-          base_type = source_type->variant.integer.extra_info->base_type;
+          base_type = explicit_enum_underlying_type(source_type);
           if (cpp14_mode &&
               !(gpp_version_is(<100000) || clang_version_is(<100000)) &&
               identical_types(base_type, dest_type)) {
@@ -17263,9 +17481,12 @@ return type be examined? what about its parameters?).
             /* Traverse the expression under the decltype or typeof. */
             status = traverse_types_for_expr(ttsp->expr, func, pofunc, flags);
           }  /* if */
-          if (!status && ttsp->operator_type_arg != NULL) {
+          if (!status && ttsp->operator_type_arg != NULL &&
+              ttsp->operator_type_arg != tp) {
             /* Traverse the type operand of operator typerefs such as
-               __bases, __direct_bases, and pack-index-specifiers. */
+               __bases, __direct_bases, and pack-index-specifiers.  A
+               collapsed reference can have the same operand and result;
+               visiting both would double the work at each level. */
             status = traverse_type_tree_full(ttsp->operator_type_arg, func,
                                              pofunc, flags);
           }  /* if */

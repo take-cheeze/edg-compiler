@@ -8591,8 +8591,14 @@ are done.
         }
         break;
       case enk_concept_id:
-        eq = same_entities(node1->variant.concept_id.concept_template,
-                           node2->variant.concept_id.concept_template) &&
+        /* When comparing across translation units, the correspondence of
+           the concept may not have been established yet, so use
+           corresponding_templates if same_entities fails. */
+        eq = (same_entities(node1->variant.concept_id.concept_template,
+                            node2->variant.concept_id.concept_template) ||
+              corresponding_templates(
+                               node1->variant.concept_id.concept_template,
+                               node2->variant.concept_id.concept_template)) &&
              equiv_template_arg_lists(node1->variant.concept_id.args,
                                       node2->variant.concept_id.args,
                                       (ETA_IS_NONREAL_MEMBER |
@@ -9355,7 +9361,9 @@ definition of the CC flags in il.h for more information.
         if (cp1->variant.designator.is_generic !=
                                          cp2->variant.designator.is_generic ||
             cp1->variant.designator.is_field_designator !=
-                                cp2->variant.designator.is_field_designator) {
+                                 cp2->variant.designator.is_field_designator ||
+            cp1->variant.designator.uses_direct_init_syntax !=
+                             cp2->variant.designator.uses_direct_init_syntax) {
           eq = FALSE;
         } else {
           if (cp1->variant.designator.is_generic) {
@@ -17393,7 +17401,11 @@ constant according to P2686R4 (which is slated for inclusion in C++26).
     if (address_base_is(con, abk_variable)) {
       a_variable  *vp = con->variant.address.variant.variable;
       if (vp->storage_class == sc_auto && !vp->is_this_parameter &&
-          vp->init_kind != initk_binding) {
+          vp->init_kind != initk_binding &&
+          !(vp->is_synthesized_expn_var &&
+            is_any_reference_type(vp->type))) {
+        /* A synthesized expansion reference variable is not an address
+           constant for its referent. */
         result = TRUE;
       }  /* if */
     }  /* if */
@@ -21076,6 +21088,10 @@ options is a set of substitution options.
              that preserves any incidental flags set on the operation, e.g.,
              compiler_generated. */
           expr_copy = copy_node(expr);
+#if CREATE_LEXICAL_TYPEREFS
+          /* The written destination can refer to the original scope. */
+          operation_type = skip_cast_type_typeref(operation_type);
+#endif /* CREATE_LEXICAL_TYPEREFS */
           set_node_operator(expr_copy, op, operation_type,
                             expr->is_lvalue, new_operand_1);
           copy_node_value_category(expr, expr_copy);
@@ -21502,13 +21518,23 @@ for the copy/substitution.
       a_symbol_ptr     new_sym;
       make_locator_for_symbol(sym, &locator);
       locator.specific_symbol = NULL;
-      if (!symbol_is(sym, sk_namespace_projection) &&
-          con->source_corresp.parent_scope != NULL &&
-          scope_is(con->source_corresp.parent_scope, sck_namespace)) {
+      /* A namespace projection symbol (e.g., for a function found through
+         an inline namespace or a using-directive) created by an unqualified
+         lookup has as its parent the namespace in which that lookup was
+         done.  One created by a qualified lookup has the qualifying
+         namespace as its parent, or no parent if the qualifier is "::". */
+      if (symbol_is(sym, sk_namespace_projection) && !sym->qualified_lookup) {
+        new_sym = normal_id_lookup(&locator, IDL_NO_OPTIONS);
+      } else if (con->source_corresp.parent_scope != NULL &&
+                 scope_is(con->source_corresp.parent_scope, sck_namespace)) {
         a_namespace_ptr ns_ptr;
         ns_ptr = con->source_corresp.parent_scope->variant.assoc_namespace;
         new_sym = namespace_qualified_id_lookup(&locator, ns_ptr,
                                                 IDL_NO_OPTIONS);
+      } else if (con->variant.template_param.is_qualified_name) {
+        /* The name is qualified by "::". */
+        new_sym = file_scope_id_lookup(il_header.primary_scope, &locator,
+                                       IDL_NO_OPTIONS);
       } else {
         new_sym = normal_id_lookup(&locator, IDL_NO_OPTIONS);
       }  /* if */
@@ -23456,6 +23482,16 @@ copied again.
   }  /* if */
   /* Copy the top node. */
   expr_copy = copy_node(expr);
+#if CREATE_LEXICAL_TYPEREFS
+  if ((options & (CE_COPYING_FROM_ONE_FUNC_TO_ANOTHER |
+                  CE_DOING_INLINING_OF_FUNCTION_CALL)) ||
+      (in_file_scope(expr_copy) && !in_file_scope(expr))) {
+    /* The written destination can refer to entities in the original scope. */
+    expr_copy->type = skip_cast_type_typeref(expr_copy->type);
+    expr_copy->orig_lvalue_type =
+                           skip_cast_type_typeref(expr_copy->orig_lvalue_type);
+  }  /* if */
+#endif /* CREATE_LEXICAL_TYPEREFS */
   if (options & (CE_COPYING_FOR_CONSTEXPR_FOLDING | CE_PRESERVE_RESCAN_INFO)) {
     expr_copy->extra.rescan_info = expr->extra.rescan_info;
     expr_copy->is_pack_expansion = expr->is_pack_expansion;
@@ -28540,8 +28576,8 @@ func_or_templ_scope scope can be NULL.
         (*il_scope)->depth_in_scope_stack != NO_SCOPE_DEPTH) {
       /* There is a corresponding scope stack entry: update the pointers block
          value. */
-      *pointers_block =
-           scope_stack[(*il_scope)->depth_in_scope_stack].assoc_pointers_block;
+      *pointers_block = assoc_pointers_block_of(
+                             &scope_stack[(*il_scope)->depth_in_scope_stack]);
     }  /* if */
   }  /* if */
   /* There should always be an IL scope at this point. */
@@ -28560,9 +28596,10 @@ pointers_block as an optimization if non-NULL).
 {
   if (il_scope->pragmas == NULL) {
     il_scope->pragmas = pp;
-  } else if (pointers_block == NULL) {
-    /* No scope stack entry, find the end of the pragma list.  Note that
-       the case where sp->pragmas is NULL is already tested above. */
+  } else if (pointers_block == NULL || pointers_block->last_pragma == NULL) {
+    /* No scope stack entry (or no recorded end of the list), find the end
+       of the pragma list.  Note that the case where sp->pragmas is NULL is
+       already tested above. */
     a_pragma_ptr end_of_list = il_scope->pragmas;
 
     while (end_of_list->next != NULL) {
@@ -28617,7 +28654,7 @@ appropriate scope on the scope stack (as specified by pragma_scope_depth).
   }  /* if */
 #endif /* DEBUG */
   append_pragma(scope_stack[pragma_scope_depth].il_scope,
-                scope_stack[pragma_scope_depth].assoc_pointers_block,
+                assoc_pointers_block_of(&scope_stack[pragma_scope_depth]),
                 pp);
   if (region_to_switch_back_to != NO_MEMORY_REGION_NUMBER) {
     switch_back_to_original_region(region_to_switch_back_to);
@@ -28768,6 +28805,42 @@ is bound to the il_entity).
                       "find_assoc_pragma: pragma not found");
   return assoc_pragma;
 }  /* find_assoc_pragma */
+
+#if EXPENSIVE_CHECKING
+
+a_boolean is_last_pragma_of_assoc_list(a_pragma_ptr     pp,
+                                       char             *entity_ptr,
+                                       an_il_entry_kind entity_kind,
+                                       a_scope_ptr      func_or_templ_scope)
+/*
+Return TRUE if pp is the last pragma on the list that find_assoc_pragma
+searches for pragmas bound to the IL entity described by entity_ptr and
+entity_kind (see find_assoc_pragma for the meaning of func_or_templ_scope).
+Unlike a search with find_assoc_pragma, this takes constant time when the
+list has a recorded end.
+*/
+{
+  a_source_correspondence_ptr scp = source_corresp_for_il_entry(entity_ptr,
+                                                                entity_kind);
+  a_scope_pointers_block_ptr  pointers_block;
+  a_scope_ptr                 il_scope;
+  a_pragma_ptr                last_pp;
+
+  find_scope_for_entity_pragmas(entity_ptr, entity_kind, scp,
+                                func_or_templ_scope,
+                                &il_scope, &pointers_block);
+  if (pointers_block != NULL && pointers_block->last_pragma != NULL) {
+    last_pp = pointers_block->last_pragma;
+  } else {
+    last_pp = il_scope->pragmas;
+    if (last_pp != NULL) {
+      while (last_pp->next != NULL) last_pp = last_pp->next;
+    }  /* if */
+  }  /* if */
+  return last_pp == pp;
+}  /* is_last_pragma_of_assoc_list */
+
+#endif /* EXPENSIVE_CHECKING */
 
 #if !STANDALONE_UTILITY_PROGRAM
 
@@ -29736,7 +29809,9 @@ with it.  Entries associated with scopes must also have no child entries.
         }  /* if */
         break;
       case olk_expr_temporary:
-        is_useless = TRUE;
+        /* Expression-lifetime blocks also delimit the lifetime of trivial
+           temporaries during constant evaluation. */
+        is_useless = olp->entity.kind != iek_block;
         break;
       case olk_try_block:
         /* The lifetime associated with a try block is retained in the IL
@@ -29928,6 +30003,10 @@ be done when there were errors.
     }  /* for */
     olp->child_lifetime = NULL;
   }
+  if (lifetime_is(olp, olk_expr_temporary) && olp->entity.kind == iek_block) {
+    /* An empty expression lifetime is normally retained for its block. */
+    unbind_object_lifetime(olp);
+  }  /* if */
   /* Check that the object lifetime is indeed useless.  (However, the block
      lifetime associated with a GNU statement expression is not always treated
      as useless because we want to avoid promoting a non-block lifetime to
@@ -31970,10 +32049,12 @@ trees.
 }  /* detach_expression_dyn_init_lifetimes */
 
 
-void detach_dynamic_init_lifetimes(a_dynamic_init_ptr dip)
+void detach_dynamic_init_lifetimes(
+                          a_dynamic_init_ptr               dip,
+                          /* Defaulted: */ a_boolean       keep_destruction)
 /*
-Detach any lifetimes associated with the given dynamic initialization from
-their lifetime trees.
+Detach the lifetimes of temporaries in dip from their lifetime trees.  Unless
+keep_destruction is TRUE, also remove dip from its destruction list.
 */
 {
   an_object_lifetime_ptr olp;
@@ -31998,7 +32079,7 @@ their lifetime trees.
       detach_expression_dyn_init_lifetimes(dip->variant.expression);
     }  /* if */
   }  /* if */
-  remove_from_destruction_list(dip);
+  if (!keep_destruction) remove_from_destruction_list(dip);
 }  /* detach_dynamic_init_lifetimes */
 
 
@@ -34230,7 +34311,7 @@ it can be used by back ends.
     ref_type->variant.pointer.is_handle = TRUE;
 #endif /* MICROSOFT_EXTENSIONS_ALLOWED */
   }  /* if */
-  ref_type->variant.pointer.type = dest_type;
+  ref_type->variant.pointer.type = skip_cast_type_typeref(dest_type);
 }  /* destination_type_for_reference_cast */
 
 

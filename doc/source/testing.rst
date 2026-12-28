@@ -295,6 +295,61 @@ return a zero status from ``eccp`` and a nonzero status when the program is
 executed.  If the ``//eccp_command:`` directive is used, the command
 specified is used instead of the ``eccp`` command.
 
+Testing IL Changes
+^^^^^^^^^^^^^^^^^^
+
+For any change that affects the intermediate language (IL), add or update a
+regression test that shows the affected part of the IL.  Use ``--il_display``
+to dump the IL and ``//filter:edg-il-filter`` to keep only the relevant
+entities and fields in the recorded output.  Add ``--no_il_lowering`` if
+the test needs to show the IL before lowering.
+
+Start by inspecting the unfiltered dump to find the entity headers and field
+labels you want to test.  Write the filter rules in an ``/* @filter ... */``
+comment in the test source.  For example, this test records the name and type
+of each defined file-scope routine:
+
+.. code:: c++
+
+  //type:fp
+  //options_all:--il_display --no_il_lowering
+  //filter:edg-il-filter
+  void f() {}
+
+  /* @filter
+  file-scope routine[defined==TRUE]
+    source_corresp/name, type
+  */
+
+Each rule starts on an unindented line with a scope and entity kind, such as
+``file-scope routine`` or ``func-scope variable``.  An optional bracketed
+condition on that line narrows the match:
+
+- ``field==value`` matches the field's displayed value exactly.  If the field
+  occurs more than once, any occurrence can satisfy the condition.
+- A bare ``field`` requires the field to be present, regardless of its value.
+- Commas require all conditions in a group; ``||`` separates alternative
+  groups.  For example, ``[defined==TRUE, source_corresp/name ||
+  builtin_function_kind]`` matches a defined, named entity or one with a
+  ``builtin_function_kind`` field.
+
+List the fields to keep on one or more indented lines, separated by commas.
+Use labels as shown in the dump, including dots in labels such as
+``position.seq``.  Use ``/`` to select a nested field, as in
+``source_corresp/name``, or list the section itself to keep its entire body.
+Blank lines and lines starting with ``#`` are ignored.
+
+The first matching rule supplies the field list for each entity.  Fields
+appear in dump order, with repeated occurrences preserved and absent fields
+omitted.  The filter replaces raw IL pointer addresses with numbered
+identifiers so that addresses do not cause spurious output mismatches.
+Review the recorded output to make sure it shows the intended change.
+
+To test the IL seen by the C++-generating first stage of ``cpfe-cp`` rather
+than the IL seen by the C-generating back end, add
+``//script:edg-first-stage-il`` to the test directives.  This routes
+``--il_display`` to the first stage when the test runs with ``cpfe-cp``.
+
 
 Testing Tools
 =============
@@ -545,7 +600,7 @@ As an example, commentary from this option typically looks something like:
 
 .. code:: text
 
-  RUN_TEST_DEFAULT_CONFIG="edg_x86_64" LC_ALL="C" CDISP="<BUILD_BIN>" \
+  LC_ALL="C" CDISP="<BUILD_BIN>" \
     edg-run-test -o \
     <TEST_ROOT>/runs/2026.06.25-17.14.55/edg_x86_64/regressions
     --driver-debug --faster -t \
@@ -574,7 +629,7 @@ Using the above sample output, that would look something like:
 .. code:: text
 
   cd $(clone-test-to-tmp <TEST_ROOT>/tests/regressions/foo.sft.cpp)
-  RUN_TEST_DEFAULT_CONFIG="edg_x86_64" LC_ALL="C" CDISP="<BUILD_BIN>" \
+  LC_ALL="C" CDISP="<BUILD_BIN>" \
     gdb --args <BUILD_BIN>/cpfe -DTEST_NUMBER=1 --c++20 Test_name.c
 
 This will quickly give you a debugger invocation (modulo any bugs/missing
@@ -641,10 +696,8 @@ The process for using re-record mode is something akin to the following:
 4. Rerecord the tests that need to be updated (e.g,
    ``edgy -W regressions/foo.sft.cpp``)
 
-When re-recording multiple configurations, the default configuration's
-expectations are updated first.  The expectations of the other configurations
-are then recorded as their differences from the default configuration's (see
-`Expectation Inheritance`_).
+Expectation and output recording follows an inheritance chain (see
+`Config Inheritance`_ for more information).
 
 No Expectations Mode
 ^^^^^^^^^^^^^^^^^^^^
@@ -911,29 +964,44 @@ This will run the regression test suite, in both the ``edg_x86_64`` and
 ``edg_x86_64_cp`` configurations (which is also the default as edgy is
 typically configured).
 
-Expectation Inheritance
-~~~~~~~~~~~~~~~~~~~~~~~
+Config Inheritance
+~~~~~~~~~~~~~~~~~~
 
-Test output recordings and test expectations are both inherited from the
-default configuration (``edg_x86_64`` unless ``RUN_TEST_DEFAULT_CONFIG`` says
-otherwise).  For expectations, each configuration other than the default
-configuration starts from the default configuration's expectations
-(``tests/expectations/<default>/<suite>.log``), and its own expectations file
-(``tests/expectations/<config>/<suite>.log``) only needs to hold the
-differences.  For each test (and test case):
+Test expectations and output recordings use a shared configuration
+inheritance chain.  Define a configuration's immediate parent in the optional
+``inheritance`` object in ``tests/.edgy/config.json``, and select the root
+with the required ``default_config`` field::
 
-* a line in the configuration's own file is the expectation, otherwise
-* a line in the default configuration's file is the expectation, otherwise
-* the test is expected to pass.
+  "default_config": "edg_x86_64",
+  "inheritance": {
+    "edg_x86_32_cp": "edg_x86_64_cp"
+  }
 
-As the absence of a line means the default configuration's expectation applies,
-a configuration that passes a test that the default configuration fails
-records an explicit ``PASS`` line (e.g.,
-``regressions/foo.sft.cpp:fp:-DTEST_NUMBER=1:PASS:``) to say so.  Lines in a
-configuration's own file that are the same as the default configuration's
-are redundant, and are removed the next time the configuration is re-recorded.
-A configuration with an empty (or missing) expectations file expects exactly
-what the default configuration does.
+This gives ``edg_x86_32_cp -> edg_x86_64_cp -> edg_x86_64``.  Each non-default
+configuration inherits from one parent, using ``default_config`` when
+``inheritance`` omits it.
+
+Expectation files (``tests/expectations/<config>/<suite>.log``) contain deltas
+from the immediate parent's fully resolved expectations.  An explicit ``PASS``
+line in the above at `edg_x86_64_cp` would override a failure in the
+`edg_x86_64` config for both itself and `edg_x86_32_cp`.
+
+Recordings are searched from the active configuration through its ancestors;
+the first existing recording wins independently for each command and match
+report.  The default configuration's files always use the ``default.*``
+prefix.  For example, command output for the chain above is searched as
+``edg_x86_32_cp.1.1.txt``, ``edg_x86_64_cp.1.1.txt``, then
+``default.1.1.txt``.
+
+Upon updating recordings identical outputs are removed and expectation deltas
+are updated.  This is designed to impose a convergence effect where a
+previously divergent child follows its parent into the new shared state with a
+configuration higher in the chain.  As an example consider the implications of
+a bug fix in the C++-generating back end: ``edg_x86_64_cp`` previously held
+the divergent state and ``edg_x86_32_cp`` had the same bug, now updating
+recordings for ``edg_x86_64_cp`` results in both configurations matching the
+default config without manipulating any files directly naming
+``edg_x86_32_cp``.
 
 edg-run-test
 ------------

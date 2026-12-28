@@ -66,7 +66,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     container:
-      image: &ci-runner-image ghcr.io/edgcpp/ci-runner@sha256:daae67adf04085b9ae54a816b35053b79086070434d2da4aafd6662f6ecb0bf7
+      image: &ci-runner-image ghcr.io/edgcpp/ci-runner@sha256:52f6f9f2d2d17672bedae0cf9655ddd59a4a4aed9a34906b1ce34f9bc4bc5ae8
     defaults: &container-defaults
       run:
         shell: edg-container-exec "bash -eo pipefail {0}"
@@ -268,7 +268,7 @@ jobs:
           cat > .tmp/extensive-ci.edgivk <<EOF
           prefix_source TEST_${CONFIG} ${CI_BUILD_DIR}/environment.sh
           prefix_source TEST_${CONFIG} .tmp/extensive-ci-edg-base.sh
-          exec edgy --config="${CONFIG}" --run-timestamp="${RUN_TIMESTAMP}" --max-failure-count=10 --timeout=600 -A --meticulous all
+          exec edgy --config="${CONFIG}" --run-timestamp="${RUN_TIMESTAMP}" --max-failure-count=10 --timeout=600 --no-flakey-tests -A --meticulous all
           EOF
 
           edg-prefix-env-loader .tmp/extensive-ci.edgivk

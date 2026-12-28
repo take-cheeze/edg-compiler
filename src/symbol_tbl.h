@@ -858,6 +858,22 @@ typedef struct a_symbol_list_entry {
 } a_symbol_list_entry;
 
 
+typedef struct a_symbol_list_segment {
+  /* The first and last entries of a list, or part of a list, of symbol list
+     entries.  Both are NULL if the segment is empty.  Ownership of the
+     entries is not implied. */
+  a_symbol_list_entry_ptr
+		head;
+			/* The first entry of the segment. */
+  a_symbol_list_entry_ptr
+		tail;
+			/* The last entry of the segment. */
+  void append(a_symbol_list_entry_ptr  slep);
+  void clear()
+    { this->head = NULL; this->tail = NULL; }
+} a_symbol_list_segment;
+
+
 typedef struct a_type_list_entry {
   /* Entry created to produce a list of types for some special purpose.
      For example, such a list is used when building a list of associated
@@ -7306,6 +7322,13 @@ results in better error recovery.
    ((sym)->kind == (a_symbol_kind)sk_member_function ||               \
     (sym)->kind == (a_symbol_kind)sk_overloaded_function ||           \
     (sym)->kind == (a_symbol_kind)sk_function_template))
+
+/* Return TRUE if a symbol is a nonmember function symbol. */
+#define is_nonmember_function_symbol(sym)                             \
+  (!(sym)->is_class_member &&                                         \
+   (symbol_is((sym), sk_routine) ||                                   \
+    symbol_is((sym), sk_overloaded_function) ||                       \
+    symbol_is((sym), sk_function_template)))
 
 extern
 a_special_function_kind special_function_kind_for_symbol(a_symbol_ptr	sym);

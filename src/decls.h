@@ -1605,9 +1605,27 @@ extern a_boolean is_tuple_like_type(a_type_ptr     tp,
                                     a_targ_size_t  *n_elements,
                                     a_boolean      *p_err);
 
+extern a_field_ptr next_bindable_field(a_field_ptr field);
+
+extern a_boolean determine_struct_binding_components(
+                                       a_type_ptr         type,
+                                       a_targ_size_t      *p_n_elements,
+                                       a_field_ptr        *p_fields,
+                                       a_boolean          *p_is_array_case,
+                                       a_boolean          *p_is_tuple_case,
+                                       a_boolean          check_member_access,
+                                       a_source_position  *pos);
+
 extern a_type_ptr get_tuple_element_type(a_targ_size_t      elem_idx,
                                          a_type_ptr         tp,
                                          a_source_position  *diag_pos = NULL);
+
+extern a_type_ptr tuple_like_element_binding_type(
+                                             a_type_ptr         element_type,
+                                             a_boolean          lvalue_binding,
+                                             a_boolean          xvalue_binding,
+                                             a_boolean          is_constexpr,
+                                             a_source_position  *diag_pos);
 
 extern a_type_ptr decltype_for_struct_binding(a_variable_ptr  vp);
 
@@ -1988,10 +2006,15 @@ void update_routine_decl_modifiers(a_routine_ptr               routine,
 
 extern
 void update_variable_decl_modifiers(a_decl_parse_state  *dps);
+
+extern
+void check_variable_decl_modifiers(a_variable_ptr      var_ptr,
+                                   a_decl_parse_state  *dps);
 #else /* !DECL_MODIFIERS_IN_USE */
 /* Define these as macros that expand to nothing. */
 #define update_routine_decl_modifiers(a,b,c,d,e,f) /* nothing */
 #define update_variable_decl_modifiers(a) /* nothing */
+#define check_variable_decl_modifiers(a,b) /* nothing */
 #endif /* !DECL_MODIFIERS_IN_USE */
 
 extern void check_default_args_for_param_type(a_param_type_ptr        ptp,

@@ -61,6 +61,7 @@ static an_expr_node_ptr make_braced_init_expr_from_arg_list_elem(
 static void arg_list_elem_will_not_be_used_because_of_error(
                                                     an_arg_list_elem_ptr alep);
 static void change_to_error_operand(an_operand *operand);
+static an_expr_node_ptr conv_xvalue_expr_to_lvalue(an_expr_node_ptr expr);
 #if MICROSOFT_EXTENSIONS_ALLOWED
 static a_boolean check_for_address_of_or_reference_to_initonly_field(
                                            an_operand        *operand,
@@ -3927,6 +3928,7 @@ lowering (as value category is known at that time).
     expr_copy->variant.reused_value_init = dip;
     expr_copy->type = make_pointer_type(expr->type);
     expr_copy = add_indirection_to_node(expr_copy);
+    copy_node_value_category(expr, expr_copy);
     *temp_init_used = TRUE;
   } else if (is_invariant_expr(expr, vars_can_change,
                                treat_as_potential_prvalue)) {
@@ -3943,13 +3945,19 @@ lowering (as value category is known at that time).
   } else {
     /* Change the original expression to a dynamic initialization marked
        with is_reused_value, and use an enk_reuse_value for the reuse.
-       For an lvalue case, the temporary is set to the address of the
-       lvalue, so the original expression "lvalue" becomes something like
-       "*(temp = &lvalue)". */
+       For a glvalue case, the temporary is set to the address of the
+       glvalue, so the original expression "glvalue" becomes something like
+       "*(temp = &glvalue)".  An xvalue stays an xvalue. */
     a_type_ptr       temp_type = expr->type;
     an_expr_node_ptr expr_to_save = copy_node(expr);
-    a_boolean        lvalue_case = expr->is_lvalue;
-    if (lvalue_case) {
+    a_boolean        glvalue_case = is_glvalue_node(expr);
+    a_boolean        xvalue_case = expr->is_xvalue;
+    if (glvalue_case) {
+      if (xvalue_case) {
+        /* add_address_of_to_node takes only an lvalue; the address of an
+           xvalue is the same. */
+        expr_to_save = conv_xvalue_expr_to_lvalue(expr_to_save);
+      }  /* if */
       expr_to_save = add_address_of_to_node(expr_to_save);
       temp_type = expr_to_save->type;
     } else {
@@ -3962,18 +3970,20 @@ lowering (as value category is known at that time).
     temp_init_expr = alloc_temp_init_node(temp_type, dip,
                                           /*is_lvalue=*/FALSE,
                                           /*is_explicit_cast=*/FALSE);
-    if (lvalue_case) {
+    if (glvalue_case) {
       temp_init_expr = add_indirection_to_node(temp_init_expr);
+      copy_node_value_category(expr, temp_init_expr);
     }  /* if */
     overwrite_node(expr, temp_init_expr);
-    /* Make the expression for the reuse of the temporary.  For an lvalue,
+    /* Make the expression for the reuse of the temporary.  For a glvalue,
        put a "*" on top of that because the temporary is a pointer to the
-       lvalue. */
+       glvalue. */
     expr_copy = alloc_expr_node((an_expr_node_kind)enk_reuse_value);
     expr_copy->variant.reused_value_init = dip;
     expr_copy->type = temp_type;
-    if (lvalue_case) {
+    if (glvalue_case) {
       expr_copy = add_indirection_to_node(expr_copy);
+      copy_node_value_category(expr, expr_copy);
     }  /* if */
     *temp_init_used = TRUE;
   }  /* if */
@@ -4653,19 +4663,63 @@ and type is the specified type.
 }  /* record_typed_operator_position_in_expr_rescan_info */
 
 
-void record_cast_position_in_expr_rescan_info(
-                                             an_expr_node_ptr  expr,
-                                             a_source_position *start_position,
-                                             a_source_position *type_position,
-                                             a_type_ptr        cast_type)
+#if CREATE_LEXICAL_TYPEREFS
+
+static void preserve_reference_cast_type(an_expr_node_ptr   expr,
+                                         a_cast_source_form source_form,
+                                         a_type_ptr         cast_type)
 /*
-Record the source position of a cast in the rescan information
-associated with that cast, allocating the rescan info if needed.
-expr is the cast expression; start_position is the source position
-of the start of the cast; type_position is the source position of the
-type within the cast; and cast_type is the type cast to.
+Retain the written destination of an explicit reference cast in expr
+when cast_type records its spelling.  source_form identifies the cast
+as written.
 */
 {
+  if (source_form != csf_none && is_cast_operation_node(expr) &&
+      !expr->compiler_generated && expr->variant.operation.is_reference_cast &&
+      type_is(cast_type, tk_typeref)) {
+    /* A glvalue carries the spelling in type.  A cast whose result has
+       already been read retains it with the original glvalue type. */
+    a_type_ptr *type_slot =
+                is_glvalue_node(expr) ? &expr->type : &expr->orig_lvalue_type;
+    a_type_ptr  type = skip_cast_type_typeref(*type_slot);
+    if (type != NULL) {
+      a_type_ptr spelling = alloc_type(tk_typeref);
+      spelling->variant.typeref.kind = trk_reference_cast_type;
+      spelling->variant.typeref.type = type;
+      spelling->variant.typeref.extra_info->operator_type_arg = cast_type;
+      if (type_is(type, tk_typeref)) {
+        spelling->variant.typeref.is_dependent =
+                                           type->variant.typeref.is_dependent;
+        spelling->variant.typeref.is_nonreal =
+                                             type->variant.typeref.is_nonreal;
+        spelling->variant.typeref.is_prototype_instantiation =
+                            type->variant.typeref.is_prototype_instantiation;
+      }  /* if */
+      *type_slot = spelling;
+    }  /* if */
+  }  /* if */
+}  /* preserve_reference_cast_type */
+
+#endif /* CREATE_LEXICAL_TYPEREFS */
+
+void record_cast_info(an_expr_node_ptr   expr,
+                      a_cast_source_form source_form,
+                      a_source_position  *start_position,
+                      a_source_position  *type_position,
+                      a_type_ptr         cast_type)
+/*
+Record the cast's source positions and destination type in its rescan
+information when needed.  expr is the cast expression, source_form is its
+written form, and start_position and type_position locate the cast and
+its destination type.  For an explicit reference cast, also retain
+cast_type as written when lexical typerefs are enabled.
+*/
+{
+#if CREATE_LEXICAL_TYPEREFS
+  preserve_reference_cast_type(expr, source_form, cast_type);
+#else /* !CREATE_LEXICAL_TYPEREFS */
+  (void)source_form;
+#endif /* CREATE_LEXICAL_TYPEREFS */
   if (expr_stack->possible_rescan_context &&
       !is_error_node(expr)) {
     if (is_operation_node(expr) &&
@@ -4704,19 +4758,18 @@ type within the cast; and cast_type is the type cast to.
       }  /* if */
     }  /* if */
   }  /* if */
-}  /* record_cast_position_in_expr_rescan_info */
+}  /* record_cast_info */
 
 
-void record_cast_position_in_rescan_info(an_operand         *operand,
-                                         an_expr_node_ptr   orig_operand_expr,
-                                         a_cast_source_form source_form,
-                                         a_source_position  *start_position,
-                                         a_source_position  *type_position,
-                                         a_type_ptr         cast_type)
+void record_cast_operand_info(an_operand         *operand,
+                              an_expr_node_ptr   orig_operand_expr,
+                              a_cast_source_form source_form,
+                              a_source_position  *start_position,
+                              a_source_position  *type_position,
+                              a_type_ptr         cast_type)
 /*
-Record the source position of a cast in the rescan information
-associated with that cast, allocating the rescan info if needed.
-operand is the cast expression; source_form indicates its source form;
+Locate the cast in operand and record its rescan information and
+written reference type when needed.  source_form indicates its source form;
 start_position is the source position of the start of the cast;
 type_position is the source position of the type within the cast; and
 cast_type is the type cast to.  Do nothing if the operand is not
@@ -4727,16 +4780,22 @@ something, or when the original operand was not an expression (e.g.,
 it was a constant), it can be NULL.
 */
 {
-  if (expr_stack->possible_rescan_context) {
+  if (expr_stack->possible_rescan_context
+#if CREATE_LEXICAL_TYPEREFS
+      || (source_form != csf_none && type_is(cast_type, tk_typeref) &&
+          is_any_reference_type(cast_type))
+#endif /* CREATE_LEXICAL_TYPEREFS */
+      ) {
     an_expr_node_ptr expr = find_primary_cast_node(orig_operand_expr,
                                                    source_form,
                                                    operand);
     if (expr != NULL) {
-      record_cast_position_in_expr_rescan_info(expr, start_position,
-                                               type_position, cast_type);
+      record_cast_info(expr, source_form,
+                       start_position,
+                       type_position, cast_type);
     }  /* if */
   }  /* if */
-}  /* record_cast_position_in_rescan_info */
+}  /* record_cast_operand_info */
 
 
 void restore_operand_info_from_expr_rescan_info_entry(
@@ -5649,7 +5708,9 @@ dynamic init that underlies the cast, or NULL if there isn't one.
       orig_type = eriep->type;
     }  /* if */
   }  /* if */
-  /* Determine the result type for the cast. */
+  /* Substitute the semantic destination type.  The collapsed-reference
+     spelling wrapper is dropped by type substitution, so a rescanned cast
+     cannot inherit an unsubstituted spelling from the prototype. */
   check_assertion(eriep != NULL && eriep->type != NULL);
   *cast_type = do_type_substitution_for_rescan(orig_type, rcblock, eriep);
   if (actual_dip != NULL) *actual_dip = dip;
@@ -5859,21 +5920,43 @@ an_arg_list_elem_ptr rescan_expr_as_arg_list_elem(
 /*
 Rescan the given expression, producing an argument list element as the
 result.  rcblock gives the rescan control information, including
-information on the template parameter substitutions to be done.
+information on the template parameter substitutions to be done.  Restore
+any generic designator as a designator component rather than an expression.
 */
 {
   an_arg_list_elem_ptr alep;
-  an_operand           rescanned_operand;
 
-  make_rescan_operand(expr, rcblock, &rescanned_operand);
-  if (is_braced_init_list_operand(&rescanned_operand)) {
-    /* The operand returned is for a braced-init-list, so just
-       use the entry contained therein.  We can do that because we just
-       created the copy, so we know it's not shared. */
-    alep = rescanned_operand.variant.braced_init_list;
-    rescanned_operand.variant.braced_init_list = NULL;
+  if (is_constant_node(expr) && node_constant_is(expr, ck_designator)) {
+    const a_constant  *con = node_constant(expr);
+
+    check_assertion(con->variant.designator.is_generic);
+    alep = alloc_init_component(ick_designator);
+    alep->variant.designator.position = expr->position;
+    alep->direct_init_designator =
+                               con->variant.designator.uses_direct_init_syntax;
+    if (con->variant.designator.is_field_designator) {
+      a_const_char  *name = con->variant.designator.variant.field_name;
+
+      alep->variant.designator.field_name =
+                                 find_il_symbol_header(name,
+                                                       (sizeof_t)strlen(name));
+    } else {
+      a_constant_ptr  index = con->variant.designator.variant.subscript;
+
+      alep->variant.designator.element_index = index;
+      alep->variant.designator.last_element_index =
+                                     index->next != NULL ? index->next : index;
+    }  /* if */
   } else {
-    alep = alloc_arg_list_elem_for_operand(&rescanned_operand);
+    an_operand  rescanned_operand;
+
+    make_rescan_operand(expr, rcblock, &rescanned_operand);
+    if (is_braced_init_list_operand(&rescanned_operand)) {
+      /* Use the freshly copied braced-init-list directly. */
+      alep = rescanned_operand.variant.braced_init_list;
+    } else {
+      alep = alloc_arg_list_elem_for_operand(&rescanned_operand);
+    }  /* if */
   }  /* if */
   return alep;
 }  /* rescan_expr_as_arg_list_elem */
@@ -5890,6 +5973,7 @@ do not require substitution.
 
   check_assertion(is_designator_component(icp));
   copy_icp->variant.designator = icp->variant.designator;
+  copy_icp->direct_init_designator = icp->direct_init_designator;
   return copy_icp;
 }  /* copy_designator_init_component */
 
@@ -11028,10 +11112,11 @@ like a cast.
 
 void conv_rvalue_reference_result_to_xvalue(an_operand *operand)
 /*
-The indicated operand is the result of an rvalue reference operation (e.g.,
-a cast to an rvalue reference type or a call of a function returning an
-rvalue reference type).  It's been created as an lvalue; convert it to
-an xvalue instead.
+The indicated operand is the result of an operation that produces an xvalue:
+an rvalue reference operation (e.g., a cast to an rvalue reference type or a
+call of a function returning an rvalue reference type), or a member selection
+or array subscript on an rvalue (Core issues 616 and 1213).  It's been
+created as an lvalue; convert it to an xvalue instead.
 */
 {
   /* Note that function designators are not changed -- a cast to an
@@ -16379,6 +16464,7 @@ constant pointed to by con.
 {
   con->type = void_type();
   con->variant.designator.is_generic = TRUE;
+  con->variant.designator.uses_direct_init_syntax =icp->direct_init_designator;
   if (icp->variant.designator.field_name != NULL) {
     con->variant.designator.is_field_designator = TRUE;
     con->variant.designator.variant.field_name =
@@ -16411,12 +16497,15 @@ list.
   } else if (is_designator_component(arg)) {
     /* Change arg to an expression component representing a ck_designator
        constant. */
-    a_constant_ptr  des_con = local_constant();
+    a_constant_ptr     des_con = local_constant();
+    a_source_position  pos = *init_component_pos(arg);
+
     clear_constant(des_con, ck_designator);
     make_generic_designator_constant(arg, des_con);
     des_con->type = type_of_unknown_templ_param_nontype;
     set_init_component_kind(arg, ick_expression);
     make_constant_operand(des_con, operand_of_arg_list_elem(arg));
+    operand_of_arg_list_elem(arg)->position = pos;
     release_local_constant(&des_con);
   } else {
     unexpected_condition();
@@ -22417,7 +22506,12 @@ it might produce an error).
   check_assertion(is_glvalue_node(node) || is_error_node(node));
   /* Constant folding can be done only within the expression routines. */
   check_assertion(constant_case == NULL || expr_stack != NULL);
-  /* Determine the type for the node after conversion to a prvalue. */
+  /* Determine the prvalue type.  Save any cast spelling with the original
+     glvalue type, where it can still be used to reconstruct the cast. */
+#if CREATE_LEXICAL_TYPEREFS
+  a_type_ptr cast_type = is_cast_type_typeref(orig_type) ? orig_type : NULL;
+  orig_type = skip_cast_type_typeref(orig_type);
+#endif /* CREATE_LEXICAL_TYPEREFS */
   if (is_function_type(orig_type)) {
     /* Function designator (C) or function lvalue (C++): the conversion to
        prvalue adds a "pointer to". */
@@ -23090,6 +23184,12 @@ lvalue_adjust:
       node->orig_lvalue_type = orig_type;
     }  /* if */
   }  /* if */
+#if CREATE_LEXICAL_TYPEREFS
+  if (cast_type != NULL && node != NULL && is_cast_operation_node(node) &&
+      node->orig_lvalue_type == cast_type->variant.typeref.type) {
+    node->orig_lvalue_type = cast_type;
+  }  /* if */
+#endif /* CREATE_LEXICAL_TYPEREFS */
   release_local_constant(&result_con);
   return node;
 }  /* conv_glvalue_expr_to_prvalue */
@@ -24296,7 +24396,6 @@ If get_routine is non-NULL, *get_routine is set to a pointer to the
                                        &arg_list,
                                        /*do_arg_dep_lookup=*/FALSE,
                                        /*use_pure_arg_dep_lookup=*/FALSE,
-                                       /*use_std_for_arg_dep_lookup=*/FALSE,
                                        /*try_surrogate_functions=*/FALSE,
                                        /*is_property=*/TRUE,
                                        /*compiler_generated=*/TRUE,
@@ -24490,7 +24589,6 @@ to TRUE and *result becomes an error operand.
                                           &arg_list,
                                           /*do_arg_dep_lookup=*/FALSE,
                                           /*use_pure_arg_dep_lookup=*/FALSE,
-                                          /*use_std_for_arg_dep_lookup=*/FALSE,
                                           /*try_surrogate_functions=*/FALSE,
                                           /*is_property=*/FALSE,
                                           /*compiler_generated=*/TRUE,
@@ -24649,7 +24747,8 @@ void call_named_member_function(an_operand           *selector_operand,
                                 a_template_arg_ptr   templ_arg_list,
                                 an_arg_list_elem_ptr alep,
                                 an_operand           *orig_operand,
-                                an_operand           *result)
+                                an_operand           *result,
+                                a_boolean            *p_folded)
 /*
 Create in *result the representation of a call of the form
 
@@ -24664,6 +24763,7 @@ the explicit template arguments (if any) are represented by templ_arg_list,
 and a1, a2, ... is represented by alep (possibly NULL).  Operand details other
 than the bound_function and virtual_function flags will be copied from
 orig_operand to the function operand created before assembling the final call.
+If p_folded is non-NULL, *p_folded indicates whether the call was folded.
 */
 {
   a_type_ptr        class_type;
@@ -24673,6 +24773,7 @@ orig_operand to the function operand created before assembling the final call.
   an_expr_node_ptr  arg_node_list = NULL;
   an_operand        function_operand;
 
+  if (p_folded != NULL) *p_folded = FALSE;
   class_type = skip_typerefs_not_dependent_decltypes(selector_operand->type);
   if (class_type->kind == (a_type_kind)tk_typeref) {
     /* A dependent "decltype": Use an associated proxy class. */
@@ -24728,7 +24829,6 @@ orig_operand to the function operand created before assembling the final call.
                                     &alep,
                                     /*do_arg_dep_lookup=*/FALSE,
                                     /*use_pure_arg_dep_lookup=*/FALSE,
-                                    /*use_std_for_arg_dep_lookup=*/FALSE,
                                     /*try_surrogate_functions=*/FALSE,
                                     /*is_property=*/FALSE,
                                     /*compiler_generated=*/TRUE,
@@ -24765,8 +24865,7 @@ orig_operand to the function operand created before assembling the final call.
                              /*start_position=*/&null_source_position,
                              /*operator_position=*/&selector_operand->position,
                              /*end_position=*/&null_source_position,
-                             result, /*p_folded=*/(a_boolean*)NULL,
-                             &func_call_node);
+                             result, p_folded, &func_call_node);
       if (nonreal_case && func_call_node != NULL &&
           node_operator_is(func_call_node, eok_call)) {
         func_call_node->variant.operation.kind =
@@ -24843,7 +24942,6 @@ call.
                                      &alep,
                                      /*do_arg_dep_lookup=*/TRUE,
                                      /*use_pure_arg_dep_lookup=*/TRUE,
-                                     /*use_std_for_arg_dep_lookup=*/TRUE,
                                      /*try_surrogate_functions=*/FALSE,
                                      /*is_property=*/FALSE,
                                      /*compiler_generated=*/TRUE,

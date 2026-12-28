@@ -4183,6 +4183,10 @@ typedef struct a_dynamic_init {
   a_bit_field	is_braced_initializer:1;
 			/* If TRUE, the source construct that generated this
 			   initialization is a brace-enclosed initializer. */
+  a_bit_field	is_auto_cast:1;
+			/* If TRUE, is_explicit_cast is also TRUE, and the
+			   cast was written with "auto" as its type (C++23),
+			   as in "auto(x)" or "auto{x}". */
   a_bit_field	is_partially_initialized:1;
 			/* TRUE if the initialized entity is an array or class
 			   aggregate not completely initialized by the
@@ -6671,6 +6675,7 @@ enum a_gcc_pragma_kind : a_byte {
   gcc_pk_push_options,          /* #pragma GCC push_options */
   gcc_pk_pop_options,           /* #pragma GCC pop_options */
   gcc_pk_reset_options,         /* #pragma GCC reset_options */
+  gcc_pk_diagnostic,            /* #pragma GCC diagnostic ... */
   gcc_pk_last
 };
 
@@ -9544,7 +9549,8 @@ typedef struct a_typeref_type_supplement {
 			   use has been encountered. */
   a_type_ptr	operator_type_arg;
 			/* The type that originally appeared as the argument
-			   to the operator. */
+			   to the operator, or the written type recorded by a
+			   cast or collapsed-reference typeref. */
   int32_t	min_template_arguments;
 			/* The minimum number of template arguments used to
 			   refer to this instance in the source (using
@@ -9628,10 +9634,11 @@ typedef struct an_integer_type_supplement {
   a_type_ptr
 		base_type;
 			/* For enumeration types, the type explicitly set as
-			   the underlying type (if any).  Otherwise NULL.
-			   If non-NULL, has_explicit_enum_base will be TRUE.
-			   (In C++/CLI mode this can be a value class type
-			   that maps on an integral type.) */
+			   the underlying type (if any), including any
+			   cv-qualification.  Otherwise NULL.  If non-NULL,
+			   has_explicit_enum_base will be TRUE.  (In C++/CLI
+			   mode this can be a value class type that maps on an
+			   integral type.) */
   /* When variant.integer.int_kind is ik_bit_precise or
      ik_unsigned_bit_precise: */
   a_targ_size_t
@@ -9814,6 +9821,17 @@ enum a_typeref_kind : a_byte {
                            the type as written. */
   trk_pack_index,       /* A typeref representing a C++26 pack-index-specifier
                            (T...[N]). */
+  trk_collapsed_lvalue_reference,
+  trk_collapsed_rvalue_reference,
+                        /* A type written with & or && on a
+                           type that already denotes a reference.  The
+                           underlying type is the collapsed reference and
+                           operator_type_arg records the written base type.
+                           These typerefs do not represent type operators. */
+  trk_reference_cast_type,
+                        /* A lexical typeref on a reference-cast expression.
+                           The underlying type is the expression type and
+                           operator_type_arg is the written destination. */
 };
 
 /*
@@ -11773,6 +11791,10 @@ typedef struct a_variable {
 			/* TRUE for the variable introduced by the
 			   for-range-declaration of an expansion statement in
 			   the prototype scan of the statement. */
+  a_bit_field	is_synthesized_expn_var:1;
+			/* TRUE for a synthesized variable of a destructuring
+			   expansion statement (the range variable or a tuple
+			   binding), created after the prototype scan. */
   a_bit_field	initializer_in_class:1;
 			/* TRUE for static data members with in-class
 			   initializers. */
@@ -15099,6 +15121,13 @@ typedef struct an_expr_node {
 		is_brace_notation_cast:1;
 			/* TRUE if this node represents a cast using brace
 			   notation in the source (e.g., "double{x}"). */
+  a_bit_field	is_auto_cast:1;
+			/* TRUE if this node represents a cast written with
+			   "auto" as its type (C++23), as in "auto(x)" or
+			   "auto{x}".  Set only on eok_cast and eok_bool_cast
+			   nodes and, for a cast to a class type, on
+			   enk_temp_init nodes (whose a_dynamic_init entry is
+			   then also marked by its is_auto_cast flag). */
   a_bit_field	is_objectless_nonstatic_data_mem_ref:1;
 			/* TRUE if this node represents a reference to a
 			   nonstatic data member without an object, as is
@@ -15986,7 +16015,9 @@ typedef struct a_block {
 			   or NULL if there isn't one.  Used only when
 			   assoc_scope is NULL but nevertheless there is
 			   an object lifetime region associated with this
-			   block (e.g., for cfront dependent statements). */
+			   block (e.g., for cfront dependent statements or
+			   a group of initializations that constitutes a
+			   single full-expression). */
   a_bit_field	end_of_block_reachable:1;
 			/* TRUE if the end of the block is reachable.  The
 			   safe setting is TRUE. */
@@ -16227,12 +16258,11 @@ typedef struct an_expansion_stmt_info {
                         /* The expansion-initializer: When initializer_is_list
                            is TRUE, the elements of the expression-list as a
                            chain of expression nodes linked through their next
-                           fields (as for the argument list of a call), or
-                           NULL for an empty list ({ }).  A single-expression
-                           initializer (initializer_is_list FALSE) is retained
-                           but is currently unsupported (the statement is
-                           rejected during checking).
-                           NULL in error cases. */
+                           fields (as for the argument list of a call), or NULL
+                           for an empty list ({ }).  When initializer_is_list
+                           is FALSE, the single expression of an iterating or
+                           destructuring expansion statement.  NULL in error
+                           cases. */
   a_bit_field   initializer_is_list:1;
                         /* TRUE if the expansion-initializer is an
                            expansion-init-list ({ } or { expression-list }),

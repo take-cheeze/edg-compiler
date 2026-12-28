@@ -2263,6 +2263,11 @@ Display a typeref kind.
     case trk_template_arg_list:        str = "template_arg_list";        break;
     case trk_name_qualifier:           str = "name_qualifier";           break;
     case trk_pack_index:               str = "pack_index";               break;
+    case trk_collapsed_lvalue_reference:
+                                     str = "collapsed_lvalue_reference"; break;
+    case trk_collapsed_rvalue_reference:
+                                     str = "collapsed_rvalue_reference"; break;
+    case trk_reference_cast_type:      str = "reference_cast_type";      break;
     default:                           str = "**BAD TYPEREF KIND**";     break;
   }  /* switch */
   (void)fprintf(f_display, "%s\n", str);
@@ -3224,6 +3229,9 @@ Display the indicated variable.
   }  /* if */
   if (ptr->is_expansion_iterator) {
     disp_boolean("is_expansion_iterator", TRUE);
+  }  /* if */
+  if (ptr->is_synthesized_expn_var) {
+    disp_boolean("is_synthesized_expn_var", TRUE);
   }  /* if */
   if (ptr->initializer_in_class) {
     disp_boolean("initializer_in_class", TRUE);
@@ -4755,6 +4763,9 @@ Display the indicated expression node.
   }  /* if */
   if (ptr->is_brace_notation_cast) {
     disp_boolean("is_brace_notation_cast", TRUE);
+  }  /* if */
+  if (ptr->is_auto_cast) {
+    disp_boolean("is_auto_cast", TRUE);
   }  /* if */
   if (ptr->is_objectless_nonstatic_data_mem_ref) {
     disp_boolean("is_objectless_nonstatic_data_mem_ref", TRUE);
@@ -7371,6 +7382,9 @@ Display the indicated dynamic_init structure.
   }  /* if */
   if (ptr->is_braced_initializer) {
     disp_boolean("is_braced_initializer", TRUE);
+  }  /* if */
+  if (ptr->is_auto_cast) {
+    disp_boolean("is_auto_cast", TRUE);
   }  /* if */
   if (ptr->is_partially_initialized) {
     disp_boolean("is_partially_initialized", TRUE);

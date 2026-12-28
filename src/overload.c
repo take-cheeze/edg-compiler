@@ -11317,7 +11317,6 @@ a_symbol_ptr select_overloaded_function(
                         a_conv_context_set       conv_context,
                         a_boolean                do_arg_dep_lookup,
                         a_boolean                use_pure_arg_dep_lookup,
-                        a_boolean                use_std_for_arg_dep_lookup,
                         an_overload_context      ovl_context,
                         a_source_position        *call_position,
                         a_token_sequence_number  paren_tok_seq_number,
@@ -11346,9 +11345,7 @@ is TRUE, overloaded_function_symbol may be an sk_undefined symbol, indicating
 that nothing was found on a normal id lookup of the function name.  When
 use_pure_arg_dep_lookup is TRUE, only argument-dependent lookup is used (and
 overloaded_function_symbol must be an sk_undefined symbol whose symbol header
-is used to identify the function being looked up).  When using
-argument-dependent lookup, use_std_for_arg_dep_lookup can be set to TRUE to
-add the std namespace as an associated namespace (e.g., for range-based-for).
+is used to identify the function being looked up).
 If init_list_ctor_arg_list is non-NULL, it points to a braced-init-list that
 we should try to match as a single argument for an initializer-list
 constructor (see [over.match.list] in the C++11 standard) in addition to
@@ -11706,8 +11703,7 @@ in_instantiation:
                                                     overloaded_function_symbol;
       symbol_list = argument_dependent_lookup(normal_lookup_function_symbol,
                                               &locator, &type_list,
-                                              &ns_list, &class_list,
-                                              use_std_for_arg_dep_lookup);
+                                              &ns_list, &class_list);
       if (single_function != NULL && symbol_list != NULL) {
         /* If the function is a single non-overloaded function, overload
            resolution is not required. */
@@ -15766,7 +15762,6 @@ a_boolean select_and_prepare_to_call_overloaded_function(
                            an_arg_list_elem_ptr    *arg_list,
                            a_boolean               do_arg_dep_lookup,
                            a_boolean               use_pure_arg_dep_lookup,
-                           a_boolean               use_std_for_arg_dep_lookup,
                            a_boolean               try_surrogate_functions,
                            a_boolean               is_property,
                            a_boolean               compiler_generated,
@@ -15811,17 +15806,15 @@ TRUE, overloaded_function_symbol may be an sk_undefined symbol, indicating that
 nothing was found on a normal id lookup of the function name.  When
 use_pure_arg_dep_lookup is TRUE, only argument-dependent lookup is used (and
 overloaded_function_symbol must be an sk_undefined symbol whose symbol header
-is used to identify the function being looked up).  When using
-argument-dependent lookup, use_std_for_arg_dep_lookup can be set to TRUE to add
-the std namespace as an associated namespace for the lookup (e.g., for
-range-based-for).  try_surrogate_functions is TRUE if surrogate functions
-should be tried; that means looking for conversion functions from the selector
-object to pointers to function type.  overloaded_function_symbol can be NULL in
-that case.  is_property is TRUE if this call results from the expansion of a
-Microsoft property reference.  compiler_generated is TRUE if the function
-reference is compiler-generated.  paren_tok_seq_number is the token sequence
-number of the opening parenthesis of the argument list, but it's required only
-when do_arg_dep_lookup is TRUE; it can be zero otherwise.
+is used to identify the function being looked up).
+try_surrogate_functions is TRUE if surrogate functions should be tried; that
+means looking for conversion functions from the selector object to pointers to
+function type.  overloaded_function_symbol can be NULL in that case.
+is_property is TRUE if this call results from the expansion of a Microsoft
+property reference.  compiler_generated is TRUE if the function reference is
+compiler-generated.  paren_tok_seq_number is the token sequence number of the
+opening parenthesis of the argument list, but it's required only when
+do_arg_dep_lookup is TRUE; it can be zero otherwise.
 closing_paren_position is the position of the closing parenthesis in the call;
 it is used only when orig_function_operand is non-NULL.  If the call is
 dependent, and the function to be called cannot be determined, set
@@ -15867,7 +15860,6 @@ in C++ mode.  arg_list is not freed by this routine.
                                        CCO_DEFAULT,
                                        do_arg_dep_lookup,
                                        use_pure_arg_dep_lookup,
-                                       use_std_for_arg_dep_lookup,
                                        ovl_context,
                                        call_position,
                                        paren_tok_seq_number,
@@ -19970,8 +19962,7 @@ find_more_operator_candidates:
          be considered as candidate functions. */
       symbol_list = argument_dependent_lookup(proj_normal_sym, &locator,
                                               &type_list,
-                                              &ns_list, &class_list,
-                                              /*include_std_namespace=*/FALSE);
+                                              &ns_list, &class_list);
       for (slep = symbol_list; slep != NULL; slep = slep->next) {
         nonmember_functions_symbol = slep->symbol;
         if (is_template_dependent_context() &&
@@ -23195,9 +23186,9 @@ the temporary.
        instantiation.  Render as a cast. */
     if (dest_type == NULL) dest_type = type_of_unknown_templ_param_nontype;
     generic_cast_operand(operand, dest_type, csf_none, !is_explicit_cast);
-    record_cast_position_in_rescan_info(operand, (an_expr_node_ptr)NULL,
-                                        csf_none, &operand->position,
-                                        &operand->position, dest_type);
+    record_cast_operand_info(operand, (an_expr_node_ptr)NULL,
+                             csf_none, &operand->position,
+                             &operand->position, dest_type);
   } else if (!force_copy_to_temp && conversion->should_elide_ctor &&
              dest_type != NULL &&
              identical_types_ignoring_qualifiers(operand->type, dest_type)) {
@@ -26435,6 +26426,7 @@ void value_initialization(a_type_ptr            dest_type,
                           a_dynamic_init_ptr    *p_dip,
                           a_constant_ptr        *p_constant,
                           an_init_state         *is,
+                          a_boolean             fold_to_constant,
                           a_boolean             *error_detected)
 /*
 Perform semantic analysis and, if generate_il is TRUE, create IL for the value-
@@ -26443,13 +26435,14 @@ Value-initialization comes up with an initializer of "{}" or "()".  The result,
 if any, is returned as either a constant (*is_constant is set to TRUE, and
 *p_constant is set to a pointer to the unshared allocated constant) or a
 dynamic init entry (*is_constant is set to FALSE, and *p_dip is set to a
-pointer to the allocated dynamic init entry).  The dynamic init, if any, is not
-marked as a cast; the caller must do that if that's necessary.  If ctor_called
-is non-NULL and a default constructor is called to perform the value-
-initialization, a pointer to it is returned in *ctor_called.  Some cases can
-cause errors, which are reported at the source position given by pos.
-With a non-NULL is, is->partial_initializer is returned TRUE if a constant
-result only partially initializes the entity.
+pointer to the allocated dynamic init entry).  When fold_to_constant is FALSE,
+a dynamic init entry is always returned, never a constant.  The dynamic init,
+if any, is not marked as a cast; the caller must do that if that's necessary.
+If ctor_called is non-NULL and a default constructor is called to perform the
+value-initialization, a pointer to it is returned in *ctor_called.  Some cases
+can cause errors, which are reported at the source position given by pos.  With
+a non-NULL is, is->partial_initializer is returned TRUE if a constant result
+only partially initializes the entity.
 
 If error_detected is non-NULL, no diagnostics are issued (for a non-NULL is,
 is->no_diagnostics must be TRUE also in that case), and *error_detected is
@@ -26613,7 +26606,7 @@ TRUE, the result *p_dip and *p_constant are not constructed.
                                            /*fold_constexpr=*/fold_ctor_call,
                                            /*check_constexpr=*/FALSE,
                                            pos);
-        if (fold_ctor_call &&
+        if (fold_to_constant && fold_ctor_call &&
             (folded_con = constant_value_of_dynamic_init(dip)) != NULL &&
             folded_con->is_result_of_constexpr_call) {
           /* The constructor is declared constexpr and the construction has
@@ -28040,7 +28033,7 @@ will be an lvalue instead of the usual prvalue.
         value_initialization(dest_type, !is_direct_init, generate_il,
                              &icp->variant.braced.start_pos,
                              &ctor_called, &is_constant, &dip, &constant, is,
-                             p_error_detected);
+                             /*fold_to_constant=*/FALSE, p_error_detected);
         if (error_detected) {
           arg_match_err = TRUE;
         } else if (arg_match != NULL) {
@@ -28255,6 +28248,7 @@ will be an lvalue instead of the usual prvalue.
                                     (CCO_CAST | CCO_FUNC_NOTATION_CAST |
                                      CCO_SUPPRESS_USER_CONVERSIONS_IN_OVL_RES);
       a_boolean          rmake_lvalue_temp = FALSE;
+      a_boolean          rmake_xvalue_temp = FALSE;
       a_type_ptr         underlying_type = type_pointed_to(dest_type);
       if (!is_class_struct_union_type(underlying_type) &&
           is_lvalue_reference_type(dest_type) &&
@@ -28265,6 +28259,19 @@ will be an lvalue instead of the usual prvalue.
            sense and is probably unobservable, and it avoids a problem
            in reproducing the source when the cp_gen_be is used. */
         rmake_lvalue_temp = TRUE;
+      } else if (is_rvalue_reference_type(dest_type) &&
+                 list != NULL && next_elem(list) != NULL &&
+                 (is_vector_type(underlying_type)
+#if C99_IL_EXTENSIONS_SUPPORTED
+                  || is_complex_type(underlying_type)
+#endif /* C99_IL_EXTENSIONS_SUPPORTED */
+                  )) {
+        /* Likewise for an rvalue reference to a GNU vector or complex type
+           initialized from a list of elements, as in "R{1, 2, 3, 4}" with R
+           being "V&&", except that the temporary is then made an xvalue so
+           the reference can bind to it directly. */
+        rmake_lvalue_temp = TRUE;
+        rmake_xvalue_temp = TRUE;
       }  /* if */
       if (is_direct_init &&
           (clang_version_is(any_version) || gnu_version_is(<90000) ||
@@ -28341,11 +28348,20 @@ will be an lvalue instead of the usual prvalue.
           dest_type = make_reference_type_of_same_kind(underlying_type,
                                                        dest_type);
         }  /* if */
+        if (rmake_xvalue_temp) {
+          conv_rvalue_reference_result_to_xvalue(&operand);
+        }  /* if */
         prep_reference_initializer_operand(&operand, dest_type,
                                            (a_conv_descr *)NULL,
                                            leave_as_object,
                                            conv_context,
                                            ec_bad_initializer_type);
+        if (is_cast && is_rvalue_reference_type(dest_type) &&
+            is_expression_operand(&operand)) {
+          /* The temporary comes back as an lvalue, but a cast to an
+             rvalue reference type, like T{x}, produces an xvalue. */
+          conv_rvalue_reference_result_to_xvalue(&operand);
+        }  /* if */
       }  /* if */
       braced_init = FALSE;
     } else if (list == NULL) {
@@ -28358,7 +28374,7 @@ will be an lvalue instead of the usual prvalue.
       value_initialization(dest_type, !is_direct_init, generate_il,
                            &icp->variant.braced.start_pos,
                            (a_routine **)NULL, &is_constant, &dip, &constant,
-                           is, p_error_detected);
+                           is, /*fold_to_constant=*/FALSE, p_error_detected);
       if (arg_match != NULL) {
         if (error_detected) {
           arg_match_err = TRUE;
@@ -28473,14 +28489,22 @@ will be an lvalue instead of the usual prvalue.
       force_operand_to_constant_if_possible(&operand);
     }  /* if */
   }  /* if */
+  /* The destructor for the dynamic init must be set before checking to see if
+     this can be converted to a constant. */
+  if (generate_il && result != NULL && dip != NULL && dest_type_is_class &&
+      fill_in_dtor) {
+    add_dtor_to_dynamic_init(dip, dest_type, dest_type, start_position);
+  }  /* if */
   if (dip != NULL && dip->kind == (a_dynamic_init_kind)dik_constant &&
       !(is != NULL && is->force_dynamic_init) &&
-      !is_array_type(dip->variant.constant.ptr->type)) {
+      !is_array_type(dip->variant.constant.ptr->type) &&
+      (dip->destructor == NULL || (is != NULL && is->static_lifetime_init))) {
     /* Initializer processing produced a dynamic initializer that was folded
        to a constant.  Retrieve the constant.  (This is more than just an
        optimization because in some cases it can turn a dynamic initialization
        into a static initialization.)  Don't do this for constants of array
-       type since those cannot be assigned. */
+       type since those cannot be assigned, or when a local object has a
+       non-trivial destructor which must be called. */
     constant = dip->variant.constant.ptr;
     dip = NULL;
   }  /* if */
@@ -28517,13 +28541,16 @@ will be an lvalue instead of the usual prvalue.
         set_dynamic_init_constant(dip, constant);
       }  /* if */
       constant = NULL;
+      /* The call to add_dtor_to_dynamic_init above was skipped because dip was
+         NULL.  Now that there is a dynamic init, call it here to register any
+         necessary destructor. */
+      if (dest_type_is_class && fill_in_dtor) {
+        add_dtor_to_dynamic_init(dip, dest_type, dest_type, start_position);
+      }  /* if */
     }  /* if */
     if (dip != NULL) {
       /* We have a dynamic init entry.  Make an operand for it. */
       an_expr_node_ptr expr;
-      if (dest_type_is_class && fill_in_dtor) {
-        add_dtor_to_dynamic_init(dip, dest_type, dest_type, start_position);
-      }  /* if */
       if (preserved_temp_init != NULL &&
           (check_assertion(preserved_temp_init->kind ==
                            (an_expr_node_kind)enk_temp_init),
@@ -31193,7 +31220,6 @@ set to TRUE and FALSE is returned.
                                         conv_context,
                                         /*do_arg_dep_lookup=*/FALSE,
                                         /*use_pure_arg_dep_lookup=*/FALSE,
-                                        /*use_std_for_arg_dep_lookup=*/FALSE,
                                         oc_ctad,
                                         source_pos,
                                         (a_token_sequence_number)0,

@@ -2435,6 +2435,7 @@ Initialize a dynamic_init entry of the kind specified.
   dip->is_explicit_cast = FALSE;
   dip->is_compound_literal = FALSE;
   dip->is_braced_initializer = FALSE;
+  dip->is_auto_cast = FALSE;
   dip->is_partially_initialized = FALSE;
   dip->is_result_for_class_rvalue_question_mark = FALSE;
   dip->class_rvalue_initialized_through_master_entry = FALSE;
@@ -2589,6 +2590,7 @@ Clear the fields of the given variable to default values.
 #endif /* MICROSOFT_EXTENSIONS_ALLOWED */
   vp->is_enhanced_for_iterator    = FALSE;
   vp->is_expansion_iterator       = FALSE;
+  vp->is_synthesized_expn_var     = FALSE;
   vp->initializer_in_class        = FALSE;
   vp->constant_valued             = FALSE;
   vp->is_immutable                = FALSE;
@@ -3732,6 +3734,7 @@ its kind to the indicated kind.
   node->is_static_cast = FALSE;
   node->is_functional_notation_cast = FALSE;
   node->is_brace_notation_cast = FALSE;
+  node->is_auto_cast = FALSE;
   node->is_objectless_nonstatic_data_mem_ref = FALSE;
   node->is_pack_expansion = FALSE;
   node->is_shallow_copy = FALSE;

@@ -4558,7 +4558,7 @@ or contain a pointer to data member, which must be initialized to -1.
 }  /* lower_zero_initialization */
 
 
-static void fill_out_aggregate_ptr_to_data_member_initialization(
+void fill_out_aggregate_ptr_to_data_member_initialization(
                                                        a_constant_ptr constant)
 /*
 The indicated aggregate constant is an initializer.  If it does not
@@ -13148,53 +13148,87 @@ the expression have already been lowered.
 
 #if BUILTIN_FUNCTIONS_ENABLED
 
-static void zero_non_value_bits(an_expr_node_ptr        start,
-                                size_t                  offset,
-                                size_t                  length,
-                                an_offset_bit_remainder bit_offset,
-                                an_insert_location      *insert_location)
+static an_expr_node_ptr add_padding_byte_offset(an_expr_node_ptr ptr,
+                                                size_t           offset)
 /*
-Generate code to set length bytes at *(start + offset) to zero and insert
-the generated code at the location specified by insert_location.  If bit_offset
-is non-zero then the first byte to be zeroed must maintain the value of the
-low order bits specified in bit_offset.  For the case when bit_offset is
-zero or length is greater than one, a runtime call is made to perform the
-zeroing (a change could be made to unroll that loop in some cases, but that
-is left to a back end optimizer).
+Return a char* expression pointing offset bytes past the address given by ptr.
 */
 {
-  an_expr_node_ptr  expr, size;
+  ptr = add_cast_if_necessary(ptr, char_star_type());
+  ptr->next = node_for_integer_constant((long)offset, targ_size_t_int_kind);
+  ptr = make_operator_node(eok_padd, char_star_type(), ptr);
+  return ptr;
+}  /* add_padding_byte_offset */
 
-  if (bit_offset != 0) {
-    /* The first byte must be handled specially because it contains bitfields
-       that cannot be overwritten.  Create an expression like:
-        *((char*)start+offset) &= mask;
-       */
-    expr = copy_expr_tree(start, CE_NO_OPTIONS);
-    expr = add_cast_if_necessary(expr, char_star_type());
-    expr->next = node_for_integer_constant((long)offset,
-                                            targ_size_t_int_kind);
-    expr = make_operator_node((an_expr_operator_kind)eok_padd,
-                              char_star_type(), expr);
-    expr = add_indirection_to_node(expr);
-    expr->next = node_for_integer_constant((long)((1 << bit_offset)-1),
-                                           plain_char_int_kind);
-    expr = make_operator_node((an_expr_operator_kind)eok_and_assign,
-                              integer_type(plain_char_int_kind), expr);
-    insert_expr(expr, insert_location);
-    length--;
-    offset++;
+
+static void zero_padding_bits_in_byte(an_expr_node_ptr    start,
+                                      size_t              offset,
+                                      unsigned int        first_bit,
+                                      unsigned int        end_bit,
+                                      an_insert_location  *insert_location)
+/*
+At insert_location, insert a mask operation to clear bits [first_bit, end_bit)
+(in layout order) in the byte at start + offset.
+*/
+{
+  a_type_ptr        byte_type = integer_type(ik_unsigned_char);
+  an_expr_node_ptr  expr;
+  unsigned long     mask;
+
+  if (!targ_little_endian) {
+    unsigned int old_first_bit = first_bit;
+    first_bit = targ_char_bit - end_bit;
+    end_bit = targ_char_bit - old_first_bit;
   }  /* if */
-  if (length != 0) {
-    /* Use a runtime call to zero the desired bytes. */
-    expr = copy_expr_tree(start, CE_NO_OPTIONS);
-    expr = add_cast_if_necessary(expr, char_star_type());
-    expr->next = node_for_integer_constant((long)offset,
-                                           targ_size_t_int_kind);
-    expr = make_operator_node((an_expr_operator_kind)eok_padd,
-                              char_star_type(), expr);
-    size = node_for_integer_constant((long)length, targ_size_t_int_kind);
-    insert_runtime_zeroing_call(expr, size, insert_location);
+  mask = (1UL << first_bit) - 1;
+  if (end_bit < targ_char_bit) {
+    mask |= ((1UL << (targ_char_bit - end_bit)) - 1) << end_bit;
+  }  /* if */
+  expr = add_padding_byte_offset(copy_expr_tree(start, CE_NO_OPTIONS), offset);
+  expr = add_cast(expr, make_pointer_type(byte_type));
+  expr = add_indirection_to_node(expr);
+  expr->next = node_for_integer_constant((long)mask, ik_unsigned_char);
+  expr = make_operator_node(eok_and_assign, byte_type, expr);
+  insert_expr(expr, insert_location);
+}  /* zero_padding_bits_in_byte */
+
+
+static void zero_non_value_bits(an_expr_node_ptr         start,
+                                size_t                   offset,
+                                size_t                   length,
+                                an_offset_bit_remainder  first_bit,
+                                an_offset_bit_remainder  end_bit,
+                                an_insert_location       *insert_location)
+/*
+Insert code at insert_location to clear padding from first_bit in the byte at
+start + offset up to (but not including) end_bit in the byte length bytes
+later.  The range is nonempty.  Mask partial bytes and use a runtime call to
+clear any whole bytes.
+*/
+{
+  if (length == 0) {
+    check_assertion(first_bit < end_bit);
+    zero_padding_bits_in_byte(start, offset, first_bit, end_bit,
+                             insert_location);
+  } else {
+    if (first_bit != 0) {
+      zero_padding_bits_in_byte(start, offset, first_bit, targ_char_bit,
+                               insert_location);
+      length--;
+      offset++;
+    }  /* if */
+    if (length != 0) {
+      an_expr_node_ptr expr =
+        add_padding_byte_offset(copy_expr_tree(start, CE_NO_OPTIONS), offset);
+      an_expr_node_ptr size =
+                        node_for_integer_constant((long)length,
+                                                  targ_size_t_int_kind);
+      insert_runtime_zeroing_call(expr, size, insert_location);
+    }  /* if */
+    if (end_bit != 0) {
+      zero_padding_bits_in_byte(start, offset + length, 0, end_bit,
+                               insert_location);
+    }  /* if */
   }  /* if */
 }  /* zero_non_value_bits */
 
@@ -13202,21 +13236,29 @@ is left to a back end optimizer).
 static void lower_builtin_zero_non_value_bits_piece(
                                           an_expr_node_ptr    expr,
                                           a_type_ptr          type,
+                                          a_targ_size_t       object_size,
                                           size_t              original_offset,
                                           a_boolean           *check_only,
                                           an_insert_location  *insert_location)
 /*
-Called (recursively) to lower a particular field of a class or an array.
-expr specifies a char* pointer to the initial byte of the top-level class or
-array.  type is the original type for the field/array.  original_offset is the
-cumulative offset (from expr) that represents the location of the field/element
-that is being processed.  When check_only is non-NULL, the call is being made
-to see if any padding is necessary and *check_only is returned to the caller
-accordingly (without adding any code).  Any code that is added is inserted
-according to insert_location.
+Called (recursively) to lower a particular field of a class or an array.  Only
+class, struct, and array types are processed.  expr specifies a pointer to the
+base object (the top-level object or the current element in an array helper).
+type is the type of the field/element being processed, object_size is the byte
+extent of type to inspect (which may exclude reusable tail padding for a
+[[no_unique_address]] member), and original_offset is its byte offset from the
+base object.  When check_only is non-NULL, set *check_only if padding is found,
+without generating code.  Otherwise, insert code to clear the padding at
+insert_location.
 */
 {
-  if (type_is(type, tk_struct)) {
+  if (is_class_struct_type(type)) {
+    if (!C_mode() && !ignore_type_in_back_end(type) &&
+        !is_incomplete_type(type)) {
+      /* Make sure that any fields added by lowering (e.g., for base classes
+         and virtual function table pointers) are present. */
+      prelower_class_type(type);
+    }  /* if */
     /* Check between the various fields of a class (but not union) to see if
        there is padding that needs to be zeroed. */
     size_t                  byte_offset = 0;
@@ -13226,7 +13268,20 @@ according to insert_location.
                                   type->variant.class_struct_union.field_list);
          f != NULL;
          f = next_non_empty_initializable_field(f->next)) {
-      a_type_ptr field_type = skip_typerefs(f->type);
+      a_type_ptr    field_type = skip_typerefs(f->type);
+      a_targ_size_t field_size = field_type->size;
+#if IA64_ABI
+      if (f->has_no_unique_address_attribute &&
+          is_class_struct_type(field_type)) {
+        /* A potentially-overlapping data member may have its tail padding
+           reused by subsequent members; only max(dsize, nvsize) bytes are
+           exclusively allocated for it. */
+        a_targ_size_t dsize = compute_dsize(field_type);
+        a_targ_size_t nvsize =
+                class_type_supp(field_type)->size_without_virtual_base_classes;
+        field_size = max_val(dsize, nvsize);
+      }  /* if */
+#endif /* IA64_ABI */
       if (f->offset != byte_offset || f->offset_bit_remainder != bit_offset) {
         /* This field is not at the byte/bit offset that is expected; there
            must have been some padding added. */
@@ -13237,44 +13292,42 @@ according to insert_location.
           check_assertion(f->offset >= byte_offset);
           zero_non_value_bits(expr, original_offset + byte_offset,
                               size_t_arg(f->offset - byte_offset), bit_offset,
-                              insert_location);
+                              f->offset_bit_remainder, insert_location);
         }  /* if */
       }  /* if */
-      if (type_is(field_type, tk_struct) || type_is(field_type, tk_array)) {
+      if (is_class_struct_type(field_type) || type_is(field_type, tk_array)) {
         /* Recurse if the field is a class or array that may itself have had
            padding added. */
-        lower_builtin_zero_non_value_bits_piece(expr, field_type,
-                                                original_offset + byte_offset,
-                                                check_only, insert_location);
+        lower_builtin_zero_non_value_bits_piece(
+                                       expr, field_type, field_size,
+                                       original_offset + size_t_arg(f->offset),
+                                       check_only, insert_location);
+        if (check_only != NULL && *check_only) {
+          break;
+        }  /* if */
       }  /* if */
       /* Update byte and bit offsets to reflect where next field should start
          if there is no padding. */
       if (f->is_bit_field) {
-        byte_offset = size_t_arg(f->offset + (f->bit_size / targ_char_bit));
-        bit_offset = (an_offset_bit_remainder)(f->offset_bit_remainder +
-                                               (f->bit_size % targ_char_bit));
-        if (bit_offset == targ_char_bit) {
-          bit_offset = 0;
-          byte_offset++;
-        }  /* if */
-        check_assertion(bit_offset < targ_char_bit);
+        unsigned int end_bit = f->offset_bit_remainder + f->bit_size;
+        byte_offset = size_t_arg(f->offset + end_bit / targ_char_bit);
+        bit_offset = (an_offset_bit_remainder)(end_bit % targ_char_bit);
       } else {
-        byte_offset = size_t_arg(f->offset + field_type->size);
+        byte_offset = size_t_arg(f->offset + field_size);
         bit_offset = 0;
       }  /* if */
     }  /* for */
-    if (byte_offset < type->size || bit_offset != 0) {
+    if (byte_offset < object_size) {
       /* Tail padding. */
       if (check_only != NULL) {
         *check_only = TRUE;
       } else {
-        check_assertion(type->size >= byte_offset);
         zero_non_value_bits(expr, original_offset + byte_offset,
-                            size_t_arg(type->size - byte_offset), bit_offset,
-                            insert_location);
+                            size_t_arg(object_size - byte_offset), bit_offset,
+                            0, insert_location);
       }  /* if */
     }  /* if */
-  } else {
+  } else if (type_is(type, tk_array)) {
     /* An array may have classes that have padding.  Note that if padding is
        required in the array case, lowering must create a "helper routine"
        to perform the zeroing (because the code that is to be inserted is
@@ -13282,13 +13335,13 @@ according to insert_location.
        no looping construct to available).  Note that the helper routine shares
        the same memory region as the calling function so it's okay to
        allocate IL entities in this context. */
-    check_assertion(type_is(type, tk_array));
     a_boolean padded = FALSE;
     a_type_ptr elem_type = skip_typerefs(array_element_type(type));
     /* First, check to see if any of the array elements need padding
        (no need to create a helper routine if it's going to be a noop). */
-    lower_builtin_zero_non_value_bits_piece(expr, elem_type, original_offset,
-                                            &padded, insert_location);
+    lower_builtin_zero_non_value_bits_piece(expr, elem_type, elem_type->size,
+                                            original_offset, &padded,
+                                            insert_location);
     if (padded) {
       if (check_only != NULL) {
         *check_only = TRUE;
@@ -13301,10 +13354,12 @@ according to insert_location.
         a_routine_ptr       helper_routine;
         a_variable_ptr      element_ptr;
         an_expr_node_ptr    args = copy_expr_tree(expr, CE_NO_OPTIONS);
-        /* Call the helper routine with two arguments in the current
-           insert_location, i.e., helper(ptr, count). */
+        /* Pass the address of the first element and the element count. */
         helper_routine = helper_routine_to_loop_through_array_elements(
                              elem_type, &element_ptr, &helper_insert_location);
+        if (original_offset != 0) {
+          args = add_padding_byte_offset(args, original_offset);
+        }  /* if */
         args = add_cast(args, make_pointer_type(elem_type));
         if (is_vla_type(type)) {
           /* For VLA types, determine the number of elements in the array from
@@ -13317,11 +13372,9 @@ according to insert_location.
                                 targ_size_t_int_kind);
         }  /* if */
         insert_expr(make_call_node(helper_routine, args), insert_location);
-        /* Now recurse to do the actual zeroing of padding bytes of the
-           element type (but use the helper routine's insert location for that
-           code). */
+        /* The helper clears padding relative to the current element. */
         lower_builtin_zero_non_value_bits_piece(var_rvalue_expr(element_ptr),
-                                                elem_type, original_offset,
+                                                elem_type, elem_type->size, 0,
                                                 (a_boolean*)NULL,
                                                 &helper_insert_location);
       }  /* if */
@@ -13344,8 +13397,8 @@ Note that the expression (and argument) have already been lowered.
 
   check_assertion(arg != NULL && arg->next == NULL && !arg->is_lvalue &&
                   is_pointer_type(type));
-  type = type_pointed_to(type);
-  if (type_is(type, tk_struct) || type_is(type, tk_array)) {
+  type = skip_typerefs(type_pointed_to(type));
+  if (is_class_struct_type(type) || type_is(type, tk_array)) {
     set_expr_creation_insert_location(&insert_location);
     if (!is_invariant_expr(arg, /*vars_can_change=*/FALSE,
                            /*treat_as_potential_prvalue=*/FALSE)) {
@@ -13360,7 +13413,7 @@ Note that the expression (and argument) have already been lowered.
       insert_expr(add_cast(arg, void_type()), &insert_location);
     }  /* if */
     lower_builtin_zero_non_value_bits_piece(add_cast_to_char_star(arg), type,
-                                            0, (a_boolean*)NULL,
+                                            type->size, 0, (a_boolean*)NULL,
                                             &insert_location);
     check_assertion(insert_location.kind == ilk_after_expr);
     overwrite_node(expr, insert_location.variant.expr);
@@ -15316,6 +15369,7 @@ __builtin_is_pointer_interconvertible_with_class.
                    op = expr->variant.builtin_operation.kind;
   a_type_ptr       class_type;
   an_expr_node_ptr pm;
+  a_boolean        gnu_rules;
 
   if (op == bok_is_pointer_interconvertible_with_class) {
     check_assertion(args != NULL &&
@@ -15333,10 +15387,26 @@ __builtin_is_pointer_interconvertible_with_class.
   }  /* if */
   check_assertion(is_or_was_ptr_to_data_member_type(pm->type) ||
                   is_or_was_ptr_to_member_function_type(pm->type));
+  gnu_rules = op == bok_builtin_is_pointer_interconvertible_with_class;
   if (is_or_was_ptr_to_member_function_type(pm->type) ||
-      !class_symbol_supp(symbol_for(class_type))->standard_layout) {
-    /* Non-standard-layout classes or pointer-to-member functions always
-       elicit a "false" result.  Replace the call with "(pm, 0)". */
+      (!class_symbol_supp(symbol_for(class_type))->standard_layout &&
+       !(gnu_rules && is_union_type(class_type))) ||
+      !is_pointer_interconvertible_member(
+                         class_type, (a_field_ptr)NULL,
+                         pm_member_type(get_underlying_type(pm->type)),
+                         gnu_rules)) {
+    /* Non-standard-layout classes (including unions, except for the GNU
+       builtin, which follows g++) or pointer-to-member functions always
+       elicit a "false" result.  So does a member type that is not the type
+       of any member pointer-interconvertible with the object (e.g., the
+       type of an empty [[no_unique_address]] member that is not the first
+       member, which can have a zero offset nevertheless).  Replace the call
+       with "(pm, 0)".  Otherwise, only the offset is known at run time, so
+       a member at offset zero that is not pointer-interconvertible with the
+       object gives "true" if a member of the same type is (e.g., the second
+       member of an anonymous struct in a union, after an empty
+       [[no_unique_address]] member).  That is what g++ does for the GNU
+       builtin even for a constant pointer to member. */
     a_constant_ptr zero_con = alloc_constant((a_constant_repr_kind)ck_integer);
     make_zero_of_proper_type(expr->type, zero_con);
     overwrite_node(expr, make_comma_node(pm,
@@ -19221,7 +19291,11 @@ block.
        flag variables). */
     an_insert_location insert_location;
     set_block_start_insert_location(block_statement, &insert_location);
-    begin_block_object_lifetime(lifetime, &insert_location);
+    if (lifetime != NULL && lifetime_is(lifetime, olk_expr_temporary)) {
+      begin_object_lifetime(lifetime, &insert_location);
+    } else {
+      begin_block_object_lifetime(lifetime, &insert_location);
+    }  /* if */
   }  /* if */
 }  /* push_block_statement_context */
 

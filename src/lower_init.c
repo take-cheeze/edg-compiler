@@ -115,6 +115,7 @@ static void turn_off_freeing_of_storage_on_exception(
                              an_init_pos_descr_ptr       ipdp,
                              an_expr_node_ptr            delete_args,
                              a_routine_ptr               new_routine,
+                             an_expr_node_ptr            alloc_prefix_size,
                              an_expr_node_ptr            init_expr,
                              an_insert_location          *insert_location);
 static void insert_pending_stmk_init_statements_at_mark(
@@ -6702,6 +6703,9 @@ dealt with).
        as a full expression). */
     options &= ~LDIO_FULL_EXPR;
   }  /* if */
+  /* LDIO_THROW applies only to the top-level initialization of a thrown
+     object, not to the initializations of its subobjects. */
+  options &= ~LDIO_THROW;
   con_ptr = aggr_const->variant.aggregate.first_constant;
   /* Work through the list of constants, pairing each one with a member of
      the aggregate. */
@@ -10008,7 +10012,7 @@ statement/expression lowering process (mostly by lower_dynamic_init).
 
 #endif /* LOWERING_REMOVES_UNNEEDED_CONSTRUCTIONS_AND_DESTRUCTIONS */
 
-static void stretch_partial_initialization_if_necessary(
+static a_boolean stretch_partial_initialization_if_necessary(
                                    a_dynamic_init_ptr     dip,
                                    an_init_pos_descr_ptr  ipdp,
                                    a_boolean              have_complete_object,
@@ -10019,9 +10023,9 @@ has the is_partially_initialized flag set, indicating that the initializer
 did not specify a value for every element of the aggregate.  The entity
 points to a complete object if have_complete_object is TRUE.  If necessary,
 generate code to initialize the elements of the aggregate (by adding code
-at insert_location).  Note that this routine could be optimized to
-zero-initialize only the elements/fields of the aggregate that are
-un-initialized.
+at insert_location).  Return TRUE if such code was generated.  Note that this
+routine could be optimized to zero-initialize only the elements/fields of the
+aggregate that are un-initialized.
 */
 {
   a_boolean     needs_initializing = FALSE;
@@ -10074,7 +10078,37 @@ un-initialized.
                                (a_targ_size_t)0,
                                insert_location);
   }  /* if */
+  return needs_initializing;
 }  /* stretch_partial_initialization_if_necessary */
+
+#if IA64_ABI
+
+static void fill_out_nested_ptr_to_data_member_initialization(
+                                                      a_constant_ptr constant)
+/*
+Like fill_out_aggregate_ptr_to_data_member_initialization, but first do the
+same for the aggregate constants nested in the indicated aggregate constant.
+That's needed for a constant that has been through
+lower_dynamic_init_aggregate_constant, whose nested aggregates with dynamic
+parts were not filled out (unlike those processed by lower_constant).
+*/
+{
+  a_constant_ptr  cp;
+
+  for (cp = constant->variant.aggregate.first_constant; cp != NULL;
+       cp = cp->next) {
+    a_constant_ptr  sub_con = cp;
+    if (sub_con->kind == (a_constant_repr_kind)ck_init_repeat) {
+      sub_con = sub_con->variant.init_repeat.constant;
+    }  /* if */
+    if (sub_con->kind == (a_constant_repr_kind)ck_aggregate) {
+      fill_out_nested_ptr_to_data_member_initialization(sub_con);
+    }  /* if */
+  }  /* for */
+  fill_out_aggregate_ptr_to_data_member_initialization(constant);
+}  /* fill_out_nested_ptr_to_data_member_initialization */
+
+#endif /* IA64_ABI */
 
 
 void lower_dynamic_init(a_dynamic_init_ptr     dip,
@@ -10164,6 +10198,7 @@ C99 mode for the same reason.
   a_dynamic_init_ptr latest_initialization_on_entry = NULL;
   a_boolean          have_complete_object = TRUE;
   a_boolean          entity_is_wholly_initialized = FALSE;
+  a_boolean          remainder_zeroed = FALSE;
   a_routine_ptr      ctor_routine;
   a_constructor_init_ptr
                      ctor_init = NULL;
@@ -10545,7 +10580,8 @@ C99 mode for the same reason.
         /* For cases where the initialization only partially covers the
            entity being initialized, initialize the remaining portion
            of the entity if necessary. */
-        stretch_partial_initialization_if_necessary(dip, ipdp,
+        (void)stretch_partial_initialization_if_necessary(
+                                                    dip, ipdp,
                                                     have_complete_object,
                                                     eff_insert_location);
       }  /* if */
@@ -10783,7 +10819,8 @@ do_assignment:;
              entity being initialized, initialize the remaining portion
              of the entity if necessary.  No need to stretch VLA
              initialization; the back end will do that. */
-          stretch_partial_initialization_if_necessary(dip, ipdp,
+          remainder_zeroed = stretch_partial_initialization_if_necessary(
+                                                      dip, ipdp,
                                                       have_complete_object,
                                                       eff_insert_location);
         }  /* if */
@@ -10823,6 +10860,25 @@ do_assignment:;
                                               eff_insert_location,
                                               &keep_constant,
                                               options);
+        if (variable == NULL && dip->is_partially_initialized &&
+            !remainder_zeroed) {
+          /* The entity is part of a variable or (through a "?" or ","
+             operator) a variable initialized elsewhere, so zeroing the
+             variable does not cover the elements this initializer omits,
+             e.g., "k" in:
+               struct P { C c; int k; };  // C has a constructor.
+               P a[2] = { P{}, P{} };
+             Keep the constant, whose implicit zero elements initialize them
+             ahead of the code for the dynamic parts. */
+          keep_constant = TRUE;
+#if IA64_ABI
+          /* A null pointer to data member is not represented by zero bits,
+             so those elements (including any in nested aggregates) must be
+             explicit. */
+          fill_out_nested_ptr_to_data_member_initialization(
+                                                   dip->variant.constant.ptr);
+#endif /* IA64_ABI */
+        }  /* if */
 do_keep_constant:
         if (keep_constant) {
           /* There is a constant part of the initialization to be kept. */
@@ -10975,12 +11031,16 @@ do_keep_constant:
           /* For cases where the initialization only partially covers the
              entity being initialized, initialize the remaining portion
              of the entity if necessary. */
-          stretch_partial_initialization_if_necessary(dip, ipdp,
+          (void)stretch_partial_initialization_if_necessary(
+                                                      dip, ipdp,
                                                       have_complete_object,
                                                       eff_insert_location);
         }  /* if */
         if (!dip->variant.constant.non_constant) {
-          /* Analogous to dik_constant. */
+          /* Analogous to dik_constant.  Record the entry state anyway, so
+             that the completion processing below sees no change (rather
+             than removing cleanups recorded before this initialization). */
+          latest_initialization_on_entry = eff_context->latest_initialization;
           lower_constant(dip->variant.constant.ptr);
           goto do_assignment;
         }  /* if */
@@ -11100,6 +11160,32 @@ do_keep_constant:
          but this dynamic initialization isn't in the tree anymore. */
       free_destructible_entity_descr(dip->destructible_entity_descr);
       dip->destructible_entity_descr = NULL;
+    }  /* if */
+  } else if ((options & LDIO_THROW) &&
+             (dyn_init_is(dip, dik_nonconstant_aggregate) ||
+              dyn_init_is(dip, dik_lambda)) &&
+             latest_initialization_on_entry !=
+                                          eff_context->latest_initialization) {
+    /* A thrown aggregate (which has no destructor entry; the runtime
+       destroys the exception object) has been completely initialized.
+       Remove the cleanups for its partially-constructed subobjects from
+       the cleanup state, so that they are not run (in addition to the
+       destruction of the exception object) when it is thrown.  The
+       aggregate has no init_expr_lifetime of its own (only constructor
+       initializations get one, for default arguments), so its temporaries
+       are in the current context, which is also the effective one. */
+    a_boolean some_cloned, some_ordered;
+    check_assertion(init_expr_lifetime == NULL &&
+                    curr_context == eff_context);
+    adjust_cleanup_state_for_aggregate_init(eff_context->latest_initialization,
+                                            latest_initialization_on_entry,
+                                            eff_insert_location,
+                                            &some_cloned,
+                                            &some_ordered);
+    if (exceptions_enabled) {
+      insert_code_to_indicate_cleanup_state(curr_context->curr_cleanup_state,
+                                            eff_insert_location,
+                                            /*unreachable=*/FALSE);
     }  /* if */
   }  /* if */
   /* If the dynamic init defines a lifetime that surrounds the initialization,
@@ -11374,11 +11460,12 @@ STATIC_THREAD a_routine_ptr
 
 
 static void insert_runtime_array_length_check(
-                                        a_dynamic_init_ptr     dip,
-                                        a_type_ptr             elem_type,
-                                        a_routine_ptr          new_routine,
-                                        an_expr_node_ptr       *num_elem_node,
-                                        an_insert_location_ptr insert_location)
+                                      a_dynamic_init_ptr     dip,
+                                      a_type_ptr             elem_type,
+                                      a_routine_ptr          new_routine,
+                                      an_expr_node_ptr       alloc_prefix_size,
+                                      an_expr_node_ptr       *num_elem_node,
+                                      an_insert_location_ptr insert_location)
 /*
 Insert code to validate the value of the number of elements being allocated
 by an array new operation.  This is only done when the number of elements
@@ -11391,7 +11478,9 @@ for the array.  If new_routine is non-NULL, it is the placement new routine
 that is being called to allocate the memory.  *num_elem_node is an expression
 for the total number of elements being allocated; it is replaced with an
 expression for a temporary that gives the same value.  insert_location gives
-the position to insert the necessary code.
+the position to insert the necessary code.  If alloc_prefix_size is non-NULL,
+it is the array prefix used by the allocation (and takes precedence over the
+prefix implied by elem_type and new_routine).
 */
 {
   an_insert_location  then_insert_location;
@@ -11431,7 +11520,12 @@ the position to insert the necessary code.
   set_unsigned_integer_constant(max_elements_constant, targ_size_t_max,
                                 targ_size_t_int_kind);
 #if ABI_CHANGES_FOR_PLACEMENT_DELETE
-  prefix_size_node = get_prefix_size_node(elem_type, new_routine);
+  if (alloc_prefix_size != NULL) {
+    prefix_size_node = make_reusable_copy(alloc_prefix_size,
+                                          /*vars_can_change=*/FALSE);
+  } else {
+    prefix_size_node = get_prefix_size_node(elem_type, new_routine);
+  }  /* if */
 #endif /* ABI_CHANGES_FOR_PLACEMENT_DELETE */
   if (prefix_size_node != NULL) {
     /* A cookie is required.  If the cookie size is known, subtract it
@@ -11578,6 +11672,7 @@ signed or unsigned).
   an_expr_node_ptr      number_of_elements, number_of_bytes, temp_node;
   a_variable_ptr        temp;
   a_type_ptr            elem_type, underlying_elem_type;
+  an_expr_node_ptr      alloc_prefix_size = NULL;
   a_targ_size_t         elem_size;
   a_constant_ptr        constant = local_constant();
 
@@ -11624,11 +11719,29 @@ signed or unsigned).
     }  /* if */
 #if RUNTIME_SUPPORTS_ARRAY_LENGTH_CHECK && ABI_COMPATIBILITY_VERSION >= 406
     if (exceptions_enabled && (cpp11_mode && !implicit_microsoft_cpp11_mode)) {
+#if !IA64_ABI && ABI_CHANGES_FOR_PLACEMENT_DELETE
+      if (ndsp->aligned_version &&
+          new_or_delete_type_requires_array_handling(
+                                               underlying_elem_type,
+                                               /*check_constructor=*/TRUE)) {
+        /* An aligned allocation done by lower_array_new uses the alignment
+           of the element type as the size of its prefix.  Pass that size
+           explicitly: the size insert_runtime_array_length_check would
+           otherwise get from get_prefix_size_node does not account for the
+           alignment.  (Other array allocations, done by lower_new, have no
+           prefix; keep the default for them.) */
+        alloc_prefix_size = node_for_host_large_integer(
+                            (a_host_large_integer)alignment_of_type(
+                                                        underlying_elem_type),
+                            targ_size_t_int_kind);
+      }  /* if */
+#endif /* !IA64_ABI && ABI_CHANGES_FOR_PLACEMENT_DELETE */
       /* Insert code to check, at run-time, that the number of elements
          has a valid value; throw std::bad_array_new_length otherwise. */
       insert_runtime_array_length_check(ndsp->dynamic_init,
                                         underlying_elem_type,
                                         ndsp->routine,
+                                        alloc_prefix_size,
                                         &number_of_elements,
                                         insert_location);
     }  /* if */
@@ -11903,6 +12016,7 @@ arrays with class elements.
   a_boolean                   zero_storage = FALSE;
   a_boolean                   needs_dynamic_initialization = FALSE;
   a_boolean                   aligned_delete = FALSE;
+  an_expr_node_ptr            alloc_prefix_size_node = NULL;
 #if ABI_CHANGES_FOR_PLACEMENT_DELETE
   a_boolean                   sized_delete = FALSE;
   an_expr_node_ptr            prefix_size_node = NULL;
@@ -11951,8 +12065,15 @@ arrays with class elements.
     entity_node = NULL;  /* Allocate in __vec_new. */
 #if ABI_CHANGES_FOR_PLACEMENT_DELETE
     if (sized_delete) {
-      /* Create a size argument for the deallocation routine. */
-      delete_args = make_reusable_copy(args, /*vars_can_change=*/TRUE);
+      /* Create a size argument for the deallocation routine.  args itself
+         is discarded (the number of elements is passed to the runtime
+         instead), so the copy must not depend on evaluating it.  args is
+         computed only from constants and a lowered temporary that is set
+         before the allocation (see size_arg_for_new), so a plain copy is
+         safe. */
+      check_assertion(is_invariant_expr(args, /*vars_can_change=*/FALSE,
+                                        /*treat_as_potential_prvalue=*/FALSE));
+      delete_args = make_reusable_copy(args, /*vars_can_change=*/FALSE);
       prefix_size_node = get_prefix_size_node(elem_type, new_routine);
       if (prefix_size_node != NULL) {
         /* Add in the size of the prefix, if applicable. */
@@ -11993,7 +12114,9 @@ arrays with class elements.
       if (ndsp->aligned_version) {
         /* Use the requested alignment as the size of the prefix so that
            the alignment of the actual object, offset by that amount from
-           the start of the allocated block, will be correct. */
+           the start of the allocated block, will be correct.  (The size
+           from get_prefix_size_node, used below in the non-aligned case,
+           does not account for the alignment.) */
         prefix_size_node = make_reusable_copy(size_node_next,
                                               /*vars_can_change=*/FALSE);
         prefix_size_node = add_cast_if_necessary(prefix_size_node,
@@ -12012,6 +12135,10 @@ arrays with class elements.
                                                    size_node->type);
         }  /* if */
 #endif /* !IA64_ABI  */
+        /* Save the allocation's prefix for the exception cleanup. */
+        alloc_prefix_size_node =
+                      make_reusable_copy(prefix_size_node,
+                                          /*vars_can_change=*/FALSE);
         size_node->next = prefix_size_node;
         size_node = make_operator_node((an_expr_operator_kind)eok_add,
                                        size_node->type, size_node);
@@ -12235,6 +12362,7 @@ arrays with class elements.
        exception. */
     turn_off_freeing_of_storage_on_exception(ndsp, &ipd, delete_args,
                                              new_routine,
+                                             alloc_prefix_size_node,
                                              init_insert_location.variant.expr,
                                              &insert_location);
     /* Insert the value of the temporary as the final value of the
@@ -12427,6 +12555,7 @@ static void turn_off_freeing_of_storage_on_exception(
                              an_init_pos_descr_ptr       ipdp,
                              an_expr_node_ptr            delete_args,
                              a_routine_ptr               new_routine,
+                             an_expr_node_ptr            alloc_prefix_size,
                              an_expr_node_ptr            init_expr,
                              an_insert_location          *insert_location)
 /*
@@ -12437,6 +12566,10 @@ set_up_freeing_of_storage_on_exception.  ipdp describes the location of the
 allocated storage.  delete_args points to the list of arguments for a
 deallocation call, if one is needed.  If new_routine is non-NULL, it is
 the placement new routine that is being called to allocate the memory.
+If alloc_prefix_size is non-NULL, it is a reusable expression for the size
+of the array prefix that was used when the storage was allocated (e.g., the
+alignment for an aligned array new in the Cfront ABI); otherwise, the
+prefix size is determined from the array element type.
 
 In the case of an initialized array (e.g., "new A[4] {1, 2}"), the caller
 has generated two logical pieces of code: a run-time call to allocate the
@@ -12489,9 +12622,14 @@ as well as any additional code needed to process the deletion.
                           new_delete_base_type_from_operation_type(ndsp->type),
                           /*check_constructor=*/TRUE)) {
           /* Get the size of a prefix if there is one. */
-          prefix_size_node = get_prefix_size_node(
+          if (alloc_prefix_size != NULL) {
+            prefix_size_node = make_reusable_copy(alloc_prefix_size,
+                                                  /*vars_can_change=*/FALSE);
+          } else {
+            prefix_size_node = get_prefix_size_node(
                                                 array_element_type(ndsp->type),
                                                 new_routine);
+          }  /* if */
           if (prefix_size_node != NULL) {
             /* Subtract the array prefix size. */
             entity_node = add_cast_if_necessary(entity_node, char_star_type());
@@ -12824,6 +12962,7 @@ The subtree of the node has not yet been lowered.
            exception. */
         turn_off_freeing_of_storage_on_exception(ndsp, &ipd, delete_args,
                                              (a_routine_ptr)NULL,
+                                             (an_expr_node_ptr)NULL,
                                              init_insert_location.variant.expr,
                                              &insert_location);
       }  /* if */

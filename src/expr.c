@@ -2117,6 +2117,28 @@ to NULL.
 }  /* reduce_singleton_subscript_list */
 
 
+static a_boolean is_array_rvalue_subscript_operand(an_operand *operand)
+/*
+Return TRUE if operand, an operand of a built-in subscript operation on which
+the array-to-pointer conversion has not yet been done, is an array prvalue or
+xvalue.  Subscripting such an array produces an xvalue (Core issue 1213) in
+the modes in which subscript_of_array_rvalue_is_xvalue is set (see
+cmd_line.c).  A static compound literal in GNU mode is represented as an
+array prvalue constant, but it designates a static object and is converted
+to an lvalue on array-to-pointer decay (see do_array_to_pointer_conversion),
+so it is not an rvalue here.  That decay leaves the constant as is in a C++11
+constant expression; the subscript is an lvalue there too, so that the value
+category of the subscript does not depend on the context.
+*/
+{
+  return subscript_of_array_rvalue_is_xvalue &&
+         !is_error_operand(operand) && is_array_type(operand->type) &&
+         !is_an_lvalue(operand) &&
+         !(is_constant_operand(operand) &&
+           operand->variant.constant.is_compound_literal);
+}  /* is_array_rvalue_subscript_operand */
+
+
 static void scan_function_call(an_operand             *operand,
                                an_operand             *bound_function_selector,
                                a_boolean              is_multi_subscript,
@@ -2164,6 +2186,7 @@ Those cases are mostly delegated to scan_function_call.
 #endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
   a_boolean            err = FALSE, processed = FALSE, opnd2_done = FALSE;
   a_boolean            subscript_is_expr_list = FALSE, cli_array_case = FALSE;
+  a_boolean            array_operand_is_rvalue = FALSE;
 
   db_enter(4, "scan_subscript_operator");
 
@@ -2529,6 +2552,7 @@ Those cases are mostly delegated to scan_function_call.
 #endif /* GNU_VECTOR_TYPES_ALLOWED */
     if (!processed) {
       /* Non-operator-function cases. */
+      array_operand_is_rvalue = is_array_rvalue_subscript_operand(operand_1);
       do_operand_transformations(operand_1, TOPT_NO_OPTIONS);
 #if MICROSOFT_EXTENSIONS_ALLOWED
       /* If conversions were done, this might now be a CLI array case. */
@@ -2644,6 +2668,10 @@ Those cases are mostly delegated to scan_function_call.
                                         &closing_bracket_position);
         subscript_is_expr_list = FALSE;
       }  /* if */
+      if (is_array_rvalue_subscript_operand(&operand_2)) {
+        /* The "integer[array]" form. */
+        array_operand_is_rvalue = TRUE;
+      }  /* if */
       do_operand_transformations(&operand_2, TOPT_NO_OPTIONS);
       /* One of the operands must have type "pointer to object type" and the 
          other must be an integral expression. */
@@ -2716,8 +2744,16 @@ Those cases are mostly delegated to scan_function_call.
           set_pointer_operand_is_second_flag(result);
         }  /* if */
         /* Preserve the reference entries from the pointer operand (the
-           array) because the result is an lvalue. */
+           array) because the result is a glvalue. */
         result->ref_entries_list = pointer_operand->ref_entries_list;
+        if (array_operand_is_rvalue && is_expression_operand(result)) {
+          /* Subscripting an array prvalue or xvalue produces an xvalue
+             (Core issue 1213), e.g., "A().arr[0]".  A value-dependent
+             subscript in a template, e.g., "T2{1, 2}[N]", is a template
+             constant rather than an expression; its value category is
+             determined when the template is instantiated. */
+          conv_rvalue_reference_result_to_xvalue(result);
+        }  /* if */
       }  /* if */
     }  /* if */
   }  /* if */
@@ -4299,7 +4335,6 @@ will be equal to init_list_ctor_arg_list->variant.braced.list.
                                         conv_context,
                                         /*do_arg_dep_lookup=*/FALSE,
                                         /*use_pure_arg_dep_lookup=*/FALSE,
-                                        /*use_std_for_arg_dep_lookup=*/FALSE,
                                         oc_constructor,
                                         source_pos,
                                         (a_token_sequence_number)0,
@@ -5950,7 +5985,7 @@ typedef a_routine_ptr a_builtin_call_adjustment_callback(
 /* The following are function declarations (despite looking like variables). */
 static a_builtin_call_adjustment_callback
 		adjust_sync_atomic_builtin,
-		adjust_builtin_zero_non_value_bits,
+		adjust_padding_builtin,
 		adjust_overflow_builtin,
 		adjust_elementwise_or_reduce_builtin,
 		adjust_type_generic_builtin,
@@ -6238,9 +6273,9 @@ be called to check and adjust the argument and routine types as needed.
                           (a_special_function_kind)sfk_builtin_operator_delete;
       bcap->callback = nullptr;
       break;
+    case bfk_clear_padding:
     case bfk_zero_non_value_bits:
-      /* Callback will validate arguments. */
-      bcap->callback = adjust_builtin_zero_non_value_bits;
+      bcap->callback = adjust_padding_builtin;
       break;
     case bfk_add_overflow:
     case bfk_add_overflow_p:
@@ -6899,20 +6934,23 @@ done:
 }  /* adjust_sync_atomic_builtin */
 
 
-static a_routine_ptr adjust_builtin_zero_non_value_bits(
+static a_routine_ptr adjust_padding_builtin(
                   an_operand                           *target,
                   an_arg_list_elem_ptr                 args,
                   a_source_position                    *closing_paren_position,
                   ARG_UNUSED a_builtin_call_adjustment *bcap,
                   an_expr_node_ptr                     *arg_list)
 /*
-Perform special processing for the __builtin_zero_non_value_bits builtin.
-The builtin is declared as taking one "void *" argument, but the argument must
-be a pointer to a complete type and may not be const-qualified.
+Check the arguments in args for the padding builtin described by target.
+The argument must point to a non-const object type, which must also be
+complete for __builtin_clear_padding.  Use closing_paren_position to diagnose
+a missing argument.  bcap is unused.  Set *arg_list to the checked argument
+expression and return the routine to call, or return NULL on error.
 */
 {
-  an_operand *operand = NULL;
-  a_boolean  err = FALSE;
+  a_routine_ptr rout = routine_from_function_operand(target);
+  an_operand    *operand = NULL;
+  a_boolean     err = FALSE;
 
   *arg_list = NULL;
   if (args == NULL) {
@@ -6925,26 +6963,24 @@ be a pointer to a complete type and may not be const-qualified.
     err = TRUE;
   } else {
     operand = operand_of_arg_list_elem(args);
-    if (is_a_glvalue(operand)) {
-      /* A prvalue is needed. */
-      conv_glvalue_to_prvalue(operand);
-    }  /* if */
+    do_operand_transformations(operand, TOPT_NO_OPTIONS);
     a_type_ptr arg_type = operand->type;
-    if (!is_pointer_type(arg_type)) {
-      /* Must be pointer type. */
+    if (is_error_type(arg_type)) {
+      err = TRUE;
+    } else if (!is_pointer_type(arg_type)) {
       expr_pos_error(ec_expr_not_object_pointer, init_component_pos(args));
       err = TRUE;
     } else {
       a_type_ptr type = type_pointed_to(arg_type);
-      if (is_void_type(type)) {
-        /* Can't be pointer to void. */
+      a_boolean  is_clear_padding =
+                            rout_is_specific_builtin(rout, bfk_clear_padding);
+      complete_type_is_needed(type);
+      if (is_clear_padding ? !is_complete_object_type(type)
+                           : (is_void_type(type) || is_function_type(type))) {
         expr_pos_error(ec_expr_not_object_pointer, init_component_pos(args));
         err = TRUE;
-      } else if (is_const_qualified_type(arg_type) ||
-                 is_const_qualified_type(type)) {
-        /* Can't be const-qualified. */
-        expr_pos_error(ec_cannot_be_const_qualified,
-                       init_component_pos(args));
+      } else if (is_const_qualified_type(type)) {
+        expr_pos_error(ec_cannot_be_const_qualified, init_component_pos(args));
         err = TRUE;
       }  /* if */
     }  /* if */
@@ -6952,8 +6988,8 @@ be a pointer to a complete type and may not be const-qualified.
   if (!err) {
     *arg_list = make_node_from_operand_for_expr_list(operand);
   }  /* if */
-  return routine_from_function_operand(target);
-}  /* adjust_builtin_zero_non_value_bits */
+  return err ? NULL : rout;
+}  /* adjust_padding_builtin */
 
 
 static a_routine_ptr adjust_overflow_builtin(
@@ -8976,7 +9012,6 @@ and bound_function_selector are expected to be NULL in that case.
                                           &arg_list,
                                           do_arg_dep_lookup,
                                           /*use_pure_arg_dep_lookup=*/FALSE,
-                                          /*use_std_for_arg_dep_lookup=*/FALSE,
                                           try_surrogate_functions,
                                           /*is_property=*/FALSE,
                                           /*compiler_generated=*/FALSE,
@@ -22839,12 +22874,12 @@ indication in *rcblock).
 #endif /* CHECKING */
   set_operand_position(result, &start_position, &end_position,
                        &start_position);
-  record_cast_position_in_rescan_info(result,
-                                      (an_expr_node_ptr)NULL,
-                                      csf_dynamic_cast,
-                                      &start_position,
-                                      &type_position,
-                                      cast_type);
+  record_cast_operand_info(result,
+                           (an_expr_node_ptr)NULL,
+                           csf_dynamic_cast,
+                           &start_position,
+                           &type_position,
+                           cast_type);
   rule_out_expr_kinds(ROEK_CONSTANT, result);
   db_exit();
 }  /* scan_dynamic_cast_operator */
@@ -25144,7 +25179,6 @@ Return the matching operator "new" function symbol, if found.
                                         CCO_DIRECT_INITIALIZATION,
                                         /*do_arg_dep_lookup=*/FALSE,
                                         /*use_pure_arg_dep_lookup=*/FALSE,
-                                        /*use_std_for_arg_dep_lookup=*/FALSE,
                                         oc_new_expression,
                                         &nps->new_position,
                                         (a_token_sequence_number)0,
@@ -25177,7 +25211,6 @@ Return the matching operator "new" function symbol, if found.
                                         CCO_DIRECT_INITIALIZATION,
                                         /*do_arg_dep_lookup=*/FALSE,
                                         /*use_pure_arg_dep_lookup=*/FALSE,
-                                        /*use_std_for_arg_dep_lookup=*/FALSE,
                                         oc_new_expression,
                                         &nps->new_position,
                                         (a_token_sequence_number)0,
@@ -29187,10 +29220,10 @@ indication in *rcblock).
              const_cast; mark it accordingly. */
           expr->variant.operation.is_const_cast = TRUE;
         }  /* if */
-        record_cast_position_in_expr_rescan_info(expr,
-                                                 &start_position,
-                                                 &type_position,
-                                                 cast_type);
+        record_cast_info(expr, csf_const_cast,
+                         &start_position,
+                         &type_position,
+                         cast_type);
       }  /* if */
     }
   }  /* if */
@@ -29527,10 +29560,10 @@ if it's not valid).
           expr->is_static_cast = TRUE;
         }  /* if */
       }  /* if */
-      record_cast_position_in_expr_rescan_info(expr,
-                                               start_position,
-                                               type_position,
-                                               type_cast_to);
+      record_cast_info(expr, source_form,
+                       start_position,
+                       type_position,
+                       type_cast_to);
     }  /* if */
 #if CHECKING
     if (cast_to_reference && !processed_as_udc) {
@@ -30035,10 +30068,10 @@ indication in *rcblock).
         }  /* if */
 #endif /* CHECKING */
       }  /* if */
-      record_cast_position_in_expr_rescan_info(expr,
-                                               &start_position,
-                                               &type_position,
-                                               type_cast_to);
+      record_cast_info(expr, csf_reinterpret_cast,
+                       &start_position,
+                       &type_position,
+                       type_cast_to);
     }  /* if */
   }  /* if */
   set_operand_position(result, &start_position, &end_position,
@@ -30603,12 +30636,12 @@ indication in *rcblock).  rescan_icp is not freed.
     dip->has_temporary_lifetime = FALSE;
     make_glvalue_expression_operand(expr, result);
   }  /* if */
-  record_cast_position_in_rescan_info(result,
-                                      (an_expr_node_ptr)NULL,
-                                      csf_old_style,
-                                      start_position,
-                                      type_position,
-                                      literal_type);
+  record_cast_operand_info(result,
+                           (an_expr_node_ptr)NULL,
+                           csf_old_style,
+                           start_position,
+                           type_position,
+                           literal_type);
   rule_out_expr_kinds(ROEK_INTEGRAL_CONSTANT, result);
 }  /* scan_compound_literal */
 
@@ -30781,12 +30814,12 @@ just an expression in parentheses.  Return the scanned expression in
                   csf_old_style, local_options, err,
                   &type_position, &start_position,
                   end_position_or_null(&end_position));
-          record_cast_position_in_rescan_info(result,
-                                              orig_operand_expression,
-                                              csf_old_style,
-                                              &start_position,
-                                              &type_position,
-                                              type_cast_to);
+          record_cast_operand_info(result,
+                                   orig_operand_expression,
+                                   csf_old_style,
+                                   &start_position,
+                                   &type_position,
+                                   type_cast_to);
         }  /* if */
       }  /* if */
       set_operand_position(result, &start_position, &end_position,
@@ -30858,17 +30891,12 @@ just an expression in parentheses.  Return the scanned expression in
         is_expression = TRUE;
       }  /* if */
       if (!is_fold_expression) {
+        an_expr_node_ptr  node = expr_node_from_operand(result);
         /* Set the "is_parenthesized" flag early so that it may be saved to
-           the rescan information if we extract a node in what follows. */
+           the rescan information if we extract a node in what follows.  Also
+           record it on the underlying node. */
         result->is_parenthesized = TRUE;
-        /* Record the fact that the expression is parenthesized in the node
-           (if there is any). */
-        if (is_expression) {
-          result->variant.expression->is_parenthesized = TRUE;
-        } else if (is_constant && result->variant.constant.expr != NULL) {
-          /* If the constant has a backing expression, set the flag there. */
-          result->variant.constant.expr->is_parenthesized = TRUE;
-        }  /* if */
+        if (node != NULL) node->is_parenthesized = TRUE;
         if (result->is_id_expression) {
           result->id_expression_was_parenthesized = TRUE;
         }  /* if */
@@ -30929,15 +30957,11 @@ just an expression in parentheses.  Return the scanned expression in
         set_base_operand_position(result, &start_position, &end_position);
       }  /* if */
       if (!is_fold_expression) {
+        an_expr_node_ptr  node = expr_node_from_operand(result);
         /* Re-set the following flags in case we have re-built the operand
            since we set those flags earlier. */
         result->is_parenthesized = TRUE;
-        if (is_expression) {
-          result->variant.expression->is_parenthesized = TRUE;
-        } else if (is_constant && result->variant.constant.expr != NULL) {
-          /* If the constant has a backing expression, set the flag there. */
-          result->variant.constant.expr->is_parenthesized = TRUE;
-        }  /* if */
+        if (node != NULL) node->is_parenthesized = TRUE;
         if (result->is_id_expression) {
           result->id_expression_was_parenthesized = TRUE;
         }  /* if */
@@ -31016,6 +31040,8 @@ previously-scanned braced initializer.
   an_init_component_ptr icp;
   a_conv_context_set    conv_context = CCO_CAST | CCO_EXPLICIT_CAST;
   a_boolean             error_on_narrowing;
+  a_boolean             is_auto_cast = FALSE;
+  an_expr_node_ptr      auto_cast_operand = NULL;
   an_expr_node_ptr      expr;
 
   check_assertion(list_init_enabled);
@@ -31040,6 +31066,7 @@ previously-scanned braced initializer.
     cast_operand_to_void(result, type_cast_to);
   } else {
     if (is_auto_type(type_cast_to)) {
+      is_auto_cast = TRUE;
       if (!auto_cast_enabled) {
         expr_pos_warning(ec_auto_cast_is_cpp23, &error_position);
       }  /* if */
@@ -31051,6 +31078,7 @@ previously-scanned braced initializer.
         if (!is_template_dependent_type(opnd->type)) {
           type_cast_to = type_after_auto_cast_transformations(opnd->type);
         }  /* if */
+        auto_cast_operand = expr_node_from_operand(opnd);
       } else {
         expr_pos_error(ec_bad_cast, init_component_pos(icp));
         type_cast_to = error_type();
@@ -31070,18 +31098,70 @@ previously-scanned braced initializer.
   }  /* if */
   expr = expr_node_from_operand(result);
   if (expr != NULL) {
+    an_expr_node_ptr  temp_expr = expr;
     /* Record source form information in the associated IL entries if
        needed. */
     expr->is_brace_notation_cast = TRUE;
-    if (expr->kind == (an_expr_node_kind)enk_temp_init) {
-      a_dynamic_init_ptr  dip = expr->variant.init.dynamic_init;
+    if (is_auto_cast && auto_cast_operand != NULL &&
+        (expr == auto_cast_operand ||
+         (node_is(expr, enk_temp_init) &&
+          node_is(auto_cast_operand, enk_temp_init) &&
+          skip_constexpr_init_folding(expr->variant.init.dynamic_init) ==
+             skip_constexpr_init_folding(
+                         auto_cast_operand->variant.init.dynamic_init)))) {
+      /* The operand is a prvalue of the type cast to, as in "auto{T(x)}",
+         so the result is just the operand, which keeps its own source
+         form.  (If the operand was folded by a constexpr constructor call,
+         the result can have its own folded entry for the same
+         initialization.) */
+      temp_expr = NULL;
+    } else if (is_any_reference_type(type_cast_to) &&
+               is_array_type(expr->type) &&
+               node_is_operator(expr, eok_lvalue_adjust)) {
+      /* A reference bound to an array temporary, as in "R{1, 2}" with R
+         being "int(&&)[2]", is "*" applied to the decayed temporary (under
+         the eok_lvalue_adjust).  Record the cast on the temporary. */
+      an_expr_node_ptr  opnd = expr->variant.operation.operands;
+      if (node_is_operator(opnd, eok_indirect)) {
+        opnd = opnd->variant.operation.operands;
+        if (node_is_operator(opnd, eok_array_to_pointer)) {
+          temp_expr = opnd->variant.operation.operands;
+        }  /* if */
+      }  /* if */
+    } else if (is_any_reference_type(type_cast_to) &&
+               node_is_operator(expr, eok_lvalue)) {
+      /* In a template, a reference bound to a temporary of dependent type,
+         as in "R<T>{x, x}" with R<T> being "const S<T>&", is the temporary
+         under an eok_lvalue.  Record the cast on the temporary. */
+      temp_expr = expr->variant.operation.operands;
+    }  /* if */
+    if (temp_expr != NULL && node_is(temp_expr, enk_temp_init)) {
+      a_dynamic_init_ptr  dip = temp_expr->variant.init.dynamic_init;
       dip->is_explicit_cast = TRUE;
       dip->is_braced_initializer = TRUE;
+      if (is_auto_cast) {
+        temp_expr->is_auto_cast = TRUE;
+        dip->is_auto_cast = TRUE;
+        skip_constexpr_init_folding(dip)->is_auto_cast = TRUE;
+      }  /* if */
       if (dip->kind == (a_dynamic_init_kind)dik_constant ||
           dip->kind == (a_dynamic_init_kind)dik_nonconstant_aggregate) {
         dip->variant.constant.ptr->explicit_cast_applied = TRUE;
       }  /* if */
-      expr->variant.init.source.type = type_cast_to;
+      temp_expr->variant.init.source.type = type_cast_to;
+    } else if (is_auto_cast && temp_expr != NULL &&
+               is_operation_node(expr) &&
+               (node_operator_is(expr, eok_cast) ||
+                node_operator_is(expr, eok_bool_cast))) {
+      expr->is_auto_cast = TRUE;
+    }  /* if */
+    if (is_rvalue_reference_type(type_cast_to) &&
+        !is_function_type(type_pointed_to(type_cast_to)) &&
+        is_expression_operand(result) && is_an_lvalue(result)) {
+      /* The result of a cast to an rvalue reference to an object type is
+         an xvalue, but binding the reference produced an lvalue (e.g., for
+         an array temporary, as in "R{1, 2}" with R being "int(&&)[2]"). */
+      conv_rvalue_reference_result_to_xvalue(result);
     }  /* if */
   }  /* if */
 #if EXTRA_SOURCE_POSITIONS_IN_IL
@@ -31239,7 +31319,8 @@ freed by this routine.
   a_boolean                     err = FALSE;
   a_symbol_ptr                  ctor_sym = NULL;
   a_boolean                     ctor_case = FALSE, force_dependent = FALSE;
-  a_boolean                     could_be_dependent = FALSE, is_auto_cast;
+  a_boolean                     could_be_dependent = FALSE;
+  a_boolean                     is_auto_cast = FALSE;
   a_class_symbol_supplement_ptr cssp = NULL;
   an_operand                    local_bound_function_selector;
   a_boolean                     allow_ms_array = microsoft_bugs && !C_mode();
@@ -31932,15 +32013,26 @@ have_result:
     expr->is_functional_notation_cast = TRUE;
     if (expr->kind == (an_expr_node_kind)enk_temp_init) {
       dip = expr->variant.init.dynamic_init;
+      if (is_auto_cast && dip->is_explicit_cast &&
+          expr != orig_operand_expression) {
+        expr->is_auto_cast = TRUE;
+        dip->is_auto_cast = TRUE;
+        skip_constexpr_init_folding(dip)->is_auto_cast = TRUE;
+      }  /* if */
+    } else if (is_auto_cast && expr != orig_operand_expression &&
+               is_operation_node(expr) &&
+               (node_operator_is(expr, eok_cast) ||
+                node_operator_is(expr, eok_bool_cast))) {
+      expr->is_auto_cast = TRUE;
     }  /* if */
   }  /* if */
   set_operand_position(result, start_position, &end_position, start_position);
-  record_cast_position_in_rescan_info(result,
-                                      orig_operand_expression,
-                                      csf_functional,
-                                      start_position,
-                                      &type_position,
-                                      type_cast_to);
+  record_cast_operand_info(result,
+                           orig_operand_expression,
+                           csf_functional,
+                           start_position,
+                           &type_position,
+                           type_cast_to);
   if (temp_init_node != NULL && temp_init_node->extra.rescan_info != NULL &&
       dip != NULL && dip->kind == (a_dynamic_init_kind)dik_constant) {
     /* An enk_temp_init node was created to represent this cast and it has
@@ -34345,10 +34437,11 @@ operator== and operator!=, and assumes the expression is evaluated.
 }  /* make_eq_comparison */
 
 
-static void set_variable_initializer(a_variable_ptr vp,
-                                     an_operand_ptr  operand)
+static a_boolean set_variable_initializer(a_variable_ptr vp,
+                                          an_operand_ptr operand)
 /*
-Set the initializer for the variable vp from the operand "operand".
+Set the initializer for the variable vp from operand.  Return TRUE if the
+initializer was successfully formed.
 */
 {
   a_dynamic_init_ptr  dip;
@@ -34407,6 +34500,7 @@ Set the initializer for the variable vp from the operand "operand".
     }  /* if */
   }  /* if */
   scope_stack_top().decl_parse_state = saved_dps;
+  return dip != NULL && !is_error_dynamic_init(dip);
 }  /* set_variable_initializer */
 
 
@@ -39262,27 +39356,38 @@ STATIC_THREAD a_token_cache_ptr
 
 
 void determine_get_call_for_tuple_like_binding(
-                                           a_variable_ptr     container,
-                                           a_type_ptr         tp,
-                                           a_targ_size_t      elem_idx,
-                                           a_source_position  *diag_pos,
-                                           an_init_component  **p_icp,
-                                           a_boolean          *lvalue_binding)
+                                      a_variable_ptr           container,
+                                      a_type_ptr               tp,
+                                      a_targ_size_t            elem_idx,
+                                      a_source_position        *diag_pos,
+                                      a_token_sequence_number  tsn,
+                                      an_init_component        **p_icp,
+                                      a_boolean                *lvalue_binding)
 /*
-Let e be the given structured binding container variable of a tuple-like type.
-If tp has a member "get", produce an expression "e.get<elem_idx>()".
-Otherwise, produce "get<elem_index>(e)" where "get" is looked up via argument-
-dependent lookup only.  Set *lvalue_binding to TRUE if the produced expression
-is an lvalue.
+Let e be the structured binding container, of tuple-like type tp.  Build
+"e.get<elem_idx>()" if member lookup finds a function template with a leading
+nontype template parameter (or any member named "get" in older emulation
+modes).  Otherwise, build "get<elem_idx>(e)" using only argument-dependent
+lookup; tsn is the token sequence number from which that lookup is done.
+Store the initializer in *p_icp, use diag_pos for diagnostics, and set
+*lvalue_binding to TRUE if the expression is an lvalue.
 */
 {
-  a_constant_ptr       i_con = local_constant();
-  a_symbol_ptr         mem_sym;
-  a_symbol_locator     loc;
-  an_operand           e_opnd;
-  an_expr_stack_entry  expr_stack_entry, *saved_expr_stack;
+  a_constant_ptr          i_con = local_constant();
+  a_symbol_ptr            mem_sym;
+  a_symbol_locator        loc;
+  an_operand              e_opnd;
+  an_expr_stack_entry     expr_stack_entry, *saved_expr_stack;
+  an_object_lifetime_ptr  saved_curr_lifetime;
 
   save_expr_stack(&saved_expr_stack);
+  /* Do not make the generated expression a child of a lifetime that belongs
+     to the surrounding expression. */
+  saved_curr_lifetime = curr_object_lifetime;
+  if (curr_object_lifetime != NULL &&
+      lifetime_is(curr_object_lifetime, olk_expr_temporary)) {
+    curr_object_lifetime = curr_object_lifetime->parent_lifetime;
+  }  /* if */
   push_expr_stack((an_expression_kind)ek_normal, &expr_stack_entry,
                   /*force_object_lifetime=*/FALSE,
                   /*suppress_object_lifetime=*/FALSE);
@@ -39295,10 +39400,13 @@ is an lvalue.
        Otherwise the result is an xvalue. */
     conv_rvalue_reference_result_to_xvalue(&e_opnd);
   }  /* if */
-  clear_locator(&loc, diag_pos);
-  (void)find_symbol("get", sizeof("get")-1, &loc);
-  complete_type_is_needed(tp);
-  mem_sym = class_qualified_id_lookup(&loc, tp, IDL_NO_OPTIONS);
+  mem_sym = NULL;
+  if (is_class_struct_union_type(tp)) {
+    clear_locator(&loc, diag_pos);
+    (void)find_symbol("get", sizeof("get")-1, &loc);
+    complete_type_is_needed(tp);
+    mem_sym = class_qualified_id_lookup(&loc, tp, IDL_NO_OPTIONS);
+  }  /* if */
   if (mem_sym != NULL &&
       (clang_version_is(<80000) || gnu_version_is(<80000) ||
        ms_version_is(<1915) ||
@@ -39322,9 +39430,10 @@ is an lvalue.
                                  (an_arg_list_elem_ptr)NULL, &e_opnd,
                                  operand_of_arg_list_elem(*p_icp));
     } else {
-      int            saved_n_internal_opnds = n_internal_opnds;
-      an_operand_ptr *saved_internal_opnd_array = internal_opnd_array;
-      an_operand_ptr opnds[2];
+      int                  saved_n_internal_opnds = n_internal_opnds;
+      an_operand_ptr       *saved_internal_opnd_array = internal_opnd_array;
+      an_operand_ptr       opnds[2];
+      an_expr_stack_entry  inner_expr_stack_entry, *saved_inner_stack;
 
       if (edg_get_expr_cache == NULL) {
         edg_get_expr_cache = new_fe<a_token_cache>(/*is_reusable=*/TRUE);
@@ -39336,10 +39445,10 @@ is an lvalue.
       opnds[0] = &e_opnd;
       opnds[1] = &i_opnd;
       internal_opnd_array = opnds;  /*lint !e733 !e789*/
-      save_expr_stack(&saved_expr_stack);
-      push_expr_stack((an_expression_kind)ek_normal, &expr_stack_entry,
+      save_expr_stack(&saved_inner_stack);
+      push_expr_stack(ek_normal, &inner_expr_stack_entry,
                       /*force_object_lifetime=*/FALSE,
-                      /*suppress_object_lifetime=*/FALSE);
+                      /*suppress_object_lifetime=*/TRUE);
       expr_stack->suppress_diagnostics = TRUE;
       add_stop_token(tok_semicolon);
       *p_icp = scan_expr_into_new_init_component(EOPT_NO_OPTIONS);
@@ -39354,9 +39463,12 @@ is an lvalue.
       internal_opnd_array = saved_internal_opnd_array;
       n_internal_opnds = saved_n_internal_opnds;
       (void)required_token(tok_semicolon, ec_exp_semicolon);
+      pop_expr_stack();
+      restore_expr_stack(saved_inner_stack);
     }  /* if */
     if (!err) {
       check_assertion(*p_icp != NULL && is_expression_component(*p_icp));
+      bundle_curr_expr_lifetime(*p_icp, /*fix_up_dtors=*/FALSE);
       *lvalue_binding = is_an_lvalue(operand_of_arg_list_elem(*p_icp));
     }  /* if */
   } else {
@@ -39365,11 +39477,6 @@ is an lvalue.
     an_arg_list_elem_ptr     arg;
     a_template_arg_ptr       tap;
     an_arg_operand_ptr       tap_opnd = alloc_arg_operand();
-    a_token_sequence_number  tsn;
-    an_il_entity_list_entry  *ep = container->variant.bindings;
-    a_targ_size_t            k;
-    for (k = 0; k<elem_idx; ++k) ep = ep->next;
-    tsn = symbol_for((a_variable_ptr)ep->entity.ptr)->token_sequence_number;
     tap = alloc_template_arg((a_templ_arg_kind)tak_nontype);
     tap->arg_operand = tap_opnd;
     make_constant_operand(i_con, &tap_opnd->operand);
@@ -39385,6 +39492,7 @@ is an lvalue.
   }  /* if */
   pop_expr_stack();
   restore_expr_stack(saved_expr_stack);
+  curr_object_lifetime = saved_curr_lifetime;
   release_local_constant(&i_con);
 }  /* determine_get_call_for_tuple_like_binding */
 
@@ -45767,6 +45875,13 @@ repeat_switch:
               goto handle_nullptr;
             }  /* if */
           }  /* if */
+          if (type_traits_helpers_enabled && next_token() == tok_lparen &&
+              check_type_transform_name() != tok_error) {
+            /* The name of a type transform intrinsic (e.g.,
+               __remove_pointer), which has now been promoted to a keyword:
+               This is the start of a functional-notation type conversion. */
+            goto type_start;
+          }  /* if */
 #if MICROSOFT_EXTENSIONS_ALLOWED
           if (microsoft_mode && cli_or_cx_enabled &&
               hdr == safe_cast_symbol_header) {
@@ -49330,7 +49445,6 @@ for-each (otherwise it's a range-based-for).
                                       &arg_list,
                                       /*do_arg_dep_lookup=*/FALSE,
                                       /*use_pure_arg_dep_lookup=*/FALSE,
-                                      /*use_std_for_arg_dep_lookup=*/FALSE,
                                       /*try_surrogate_functions=*/FALSE,
                                       /*is_property=*/FALSE,
                                       /*compiler_generated=*/TRUE,
@@ -49748,38 +49862,39 @@ suspend point.
     an_operand orig_operand;
     an_operand resume_operand;
     an_operand suspend_operand;
+    a_boolean  ready_call_folded, resume_call_folded;
     copy_operand(operand, &orig_operand);
     /* Call the await_ready, await_suspend, and await_resume member
        functions. */
     call_named_member_function(operand, "await_ready",
                                (a_template_arg_ptr)NULL,
                                (an_arg_list_elem_ptr)NULL,
-                               &orig_operand, &ready_call);
-    if (!is_constant_operand(&ready_call)) {
+                               &orig_operand, &ready_call,
+                               &ready_call_folded);
+    if (!ready_call_folded) {
       /* We can't use the original operand because it's been incorporated
          into the await_ready call, so make a clone for use in the
          await_resume call. */
       clone_operand(&orig_operand, &resume_operand, /*vars_can_change=*/TRUE,
                     &temp_init_used, /*treat_as_potential_prvalue=*/TRUE);
     } else {
-      /* The await_ready call folded to a constant, so the original operand
-         isn't yet in the IL; just use it directly for the await_resume
-         call. */
+      /* The await_ready call was folded, so the original operand isn't yet
+         in the IL; just use it directly for the await_resume call. */
       copy_operand(&orig_operand, &resume_operand);
     }  /* if */
     call_named_member_function(&resume_operand, "await_resume",
                                (a_template_arg_ptr)NULL,
                                (an_arg_list_elem_ptr)NULL,
-                               &orig_operand, &resume_call);
-    if (!is_constant_operand(&ready_call) ||
-        !is_constant_operand(&resume_call)) {
+                               &orig_operand, &resume_call,
+                               &resume_call_folded);
+    if (!ready_call_folded || !resume_call_folded) {
       /* The original operand has been incorporated into one of the
          preceding calls, so clone it for use in the await_suspend call. */
       clone_operand(&orig_operand, &suspend_operand, /*vars_can_change=*/TRUE,
                     &temp_init_used, /*treat_as_potential_prvalue=*/TRUE);
     } else {
-      /* Both preceding calls folded to constants, so the original operand
-         is usable in the await_suspend call. */
+      /* Both preceding calls were folded, so the original operand is
+         usable in the await_suspend call. */
       copy_operand(&orig_operand, &suspend_operand);
     }  /* if */
     /* await_suspend takes an argument that is the handle of the coroutine. */
@@ -49817,7 +49932,25 @@ suspend point.
   }  /* if */
   node->variant.await_info.ready_resume_suspend->next->next =
                                         make_node_from_operand(&suspend_call);
-  make_expression_operand(node, operand);
+  if (is_a_glvalue(&resume_call) || is_a_function_designator(&resume_call)) {
+    /* await_resume returns a reference, so the co_await expression is a
+       glvalue too (an lvalue or xvalue, like the await_resume call; a
+       reference to a function gives an lvalue even if it is an rvalue
+       reference).  As for a call, give the node the reference type and put a
+       reference indirection on top of it. */
+    an_expr_node_ptr call = strip_ref_indirect(
+                         node->variant.await_info.ready_resume_suspend->next,
+                         /*parens_also=*/FALSE);
+    if (is_any_reference_type(call->type)) {
+      node->type = call->type;
+      node = add_ref_indirection_to_node(node);
+      if (is_an_xvalue(&resume_call)) {
+        node->is_lvalue = FALSE;
+        node->is_xvalue = TRUE;
+      }  /* if */
+    }  /* if */
+  }  /* if */
+  make_lvalue_or_rvalue_expression_operand(node, operand);
 done:;
 }  /* add_await_to_operand */
 
@@ -50013,9 +50146,9 @@ end_of_routine:
 }  /* generate_enhanced_for_ne_and_incr_expressions */
 
 
-static void bind_enhanced_for_variable(a_variable_ptr   variable,
-                                       an_operand       *operand,
-                                       a_boolean        *expr_stack_popped)
+static a_boolean bind_enhanced_for_variable(a_variable_ptr variable,
+                                            an_operand     *operand,
+                                            a_boolean      *expr_stack_popped)
 /*
 Bind the iterator variable (or structured-binding container variable) of an
 enhanced for-like construct (a range-based-for or an expansion statement) to
@@ -50026,8 +50159,11 @@ but the case of an array structured-binding container must be handled
 separately; record_init_for_array_struct_binding pushes its own expression
 stack, so in that case the currently active expression stack is popped and
 *expr_stack_popped is set to TRUE so that the caller does not pop it again.
+Return TRUE if the initializer was successfully formed.
 */
 {
+  a_boolean  result;
+
   deduce_auto_type_in_enhanced_for_if_needed(variable, operand);
   if (variable->is_struct_binding_container &&
       !is_any_reference_type(variable->type) &&
@@ -50055,8 +50191,9 @@ stack, so in that case the currently active expression stack is popped and
        stmk_init statement added by
        add_init_statement_for_variable_dynamic_init. */
     dps.init_state.init_dip->variable = variable;
+    result = !is_error_dynamic_init(dps.init_state.init_dip);
   } else {
-    set_variable_initializer(variable, operand);
+    result = set_variable_initializer(variable, operand);
   }  /* if */
   /* Now that we are sure that we know the variable type, check any
      remaining requirements. */
@@ -50065,6 +50202,7 @@ stack, so in that case the currently active expression stack is popped and
     check_var_in_constexpr_function(
                      variable, &variable->source_corresp.decl_position);
   }  /* if */
+  return result;
 }  /* bind_enhanced_for_variable */
 
 
@@ -51271,7 +51409,6 @@ This function is largely based on check_range_based_for_default_case.
                                   &arg_list,
                                   /*do_arg_dep_lookup=*/FALSE,
                                   /*use_pure_arg_dep_lookup=*/FALSE,
-                                  /*use_std_for_arg_dep_lookup=*/FALSE,
                                   /*try_surrogate_functions=*/FALSE,
                                   /*is_property=*/FALSE,
                                   /*compiler_generated=*/TRUE,
@@ -51937,8 +52074,7 @@ static a_boolean create_range_based_for_variable_for_function_call(
 This utility is used during processing of a range-based-for to create a
 variable (returned in *variable) whose initializer is a call to the function
 specified by function_name.  range_var is the sole argument in the function
-call, and argument-dependent lookup is used (with namespace std as an
-associated namespace) for the purposes of the lookup.  *expr_position is the
+call, and only argument-dependent lookup is used.  *expr_position is the
 source position for the range expression.  tok_seq_number is the sequence
 number of the range-based-for expression.  Returns TRUE (and creates *variable
 with a proper initializer) if an appropriate function was found; otherwise
@@ -51966,9 +52102,7 @@ initializer of *variable.
     push_expr_stack((an_expression_kind)ek_normal, &expr_stack_entry,
                     /*force_object_lifetime=*/FALSE,
                     /*suppress_object_lifetime=*/FALSE);
-    /* Perform a lookup in the associated namespaces (including std) and call
-       the function found with the given operand.  See core issue 1442 which
-       clarifies that this is "pure ADL" (and not a normal+ADL) lookup. */
+    /* Use only argument-dependent lookup (Core issue 1442). */
     make_enhanced_for_expression_operand(range_var, &range_operand);
     arg_list = alloc_arg_list_elem_for_operand(&range_operand);
     call_adl_named_function(function_name, (a_template_arg_ptr)NULL,
@@ -52681,13 +52815,17 @@ through their next fields; an empty list is represented by NULL.
 }  /* scan_expansion_initializer */
 
 
-static void expansion_initializer_operand(an_expr_node_ptr          expr,
-                                          an_expr_copy_options_set  options,
-                                          an_operand                *operand)
+static void expansion_initializer_operand(
+                         an_expr_node_ptr          expr,
+                         an_expr_copy_options_set  options,
+                         an_operand                *operand,
+                         a_boolean                 is_synthesized_cast = FALSE)
 /*
 Reconstruct operand from the retained expansion initializer expr, copying
 its expressions with options.  Preserve operand properties without redoing
-name lookup or semantic analysis in the element's scope.
+name lookup or semantic analysis in the element's scope.  is_synthesized_cast
+indicates that expr is the generated static_cast<decltype(ui)&&>(ui) for a
+destructured component rather than the binding ui itself.
 */
 {
   an_expr_rescan_info_entry_ptr  rescan_info = expr->extra.rescan_info;
@@ -52727,25 +52865,55 @@ name lookup or semantic analysis in the element's scope.
     make_braced_init_operand_from_list(list, &rescan_info->saved_operand,
                                        operand);
   } else {
-    /* A retained constant stays a constant operand (see
-       make_operand_from_copied_expr). */
     make_operand_from_copied_expr(expr, options, operand);
+    if (!is_synthesized_cast) {
+      an_expr_node_ptr  id_expr = strip_ref_indirect(expr,
+                                                     /*parens_also=*/FALSE);
+      if (expr->is_lvalue && is_variable_node(id_expr) &&
+          node_variable(id_expr)->is_struct_binding) {
+        operand->is_id_expression = TRUE;
+      }  /* if */
+    }  /* if */
   }  /* if */
   operand->position = expr->position;
 }  /* expansion_initializer_operand */
 
 
+a_boolean diagnose_indefinite_expansion_initializer(a_statement_ptr  statement)
+/*
+Diagnose an unresolved overload set in the single-expression initializer of
+statement.  Return TRUE if diagnosed.  Scanning preserves overload sets for
+target-type resolution, but the generated range variable has no target type.
+*/
+{
+  an_expr_node_ptr  expr;
+  an_operand        operand;
+  a_boolean         diagnosed = FALSE;
+
+  expr = skip_object_lifetimes(expn_info_of(statement)->initializer);
+  if (has_saved_indefinite_function_operand(expr)) {
+    /* Reconstruct the saved operand, which carries the overload set symbol
+       for the diagnostic. */
+    expansion_initializer_operand(expr, CE_NO_OPTIONS, &operand);
+    error_if_indefinite_function(&operand);
+    diagnosed = TRUE;
+  }  /* if */
+  return diagnosed;
+}  /* diagnose_indefinite_expansion_initializer */
+
+
 void set_expansion_element_binding(a_variable_ptr   variable,
                                    an_expr_node_ptr element_expr,
-                 /* Defaulted: */  a_boolean        extend_temporaries)
+                 /* Defaulted: */  a_boolean        extend_temporaries,
+                 /* Defaulted: */  a_boolean        is_synthesized_cast)
 /*
-Initialize variable from a copy of element_expr, deducing any placeholder
-type (see bind_enhanced_for_variable).  variable is a per-element copy of the
-for-range-declaration.  Copying keeps the retained expansion-initializer
-separate from lowered code.  When extend_temporaries is TRUE (as for the
-elements of an enumerating expansion), those temporaries persist through the
-element block.  The caller defines any structured bindings after this
-initialization.
+Initialize variable (a per-element variable or the generated range variable)
+from a copy of element_expr, deducing any placeholder type.  With
+extend_temporaries, initializer temporaries survive through the element block
+or, for the range variable, through the entire expansion.  is_synthesized_cast
+is TRUE when element_expr is the generated static_cast<decltype(ui)&&>(ui) for
+a component rather than the binding ui itself.  The caller defines any
+structured bindings after this initialization.
 */
 {
   an_operand            operand;
@@ -52765,9 +52933,11 @@ initialization.
   expr_stack_entry.expansion_initializer = extend_temporaries;
   expr_stack_entry.destructions_preceding_expr =
                                             curr_object_lifetime->destructions;
-  expansion_initializer_operand(initializer_expr,
+  expansion_initializer_operand(
+                         initializer_expr,
                          extend_temporaries ? CE_EXTEND_INITIALIZER_TEMPORARIES
-                                            : CE_NO_OPTIONS, &operand);
+                                            : CE_NO_OPTIONS,
+                         &operand, is_synthesized_cast);
   /* Object arrays are initialized by set_variable_initializer.  Reference
      initialization handles a braced-init-list itself, including binding a
      reference to an array temporary. */
@@ -52794,11 +52964,265 @@ initialization.
 }  /* set_expansion_element_binding */
 
 
+static void set_up_destructuring_binding(a_variable_ptr      binding,
+                                         a_variable_ptr      container,
+                                         a_source_position   *pos)
+/*
+Set up the common metadata for binding, a synthesized structured binding
+associated with container in a destructuring expansion.  pos is the source
+position of the expansion initializer.  Mark the binding used because the
+per-element declaration consumes its value.
+*/
+{
+  binding->is_synthesized_expn_var = TRUE;
+  binding->is_struct_binding = TRUE;
+  binding->variant.container = container;
+  binding->source_corresp.decl_position = *pos;
+  mark_variable_value_set(symbol_for(binding));
+  mark_referenced(symbol_for(binding), pos);
+  binding->used = TRUE;
+}  /* set_up_destructuring_binding */
+
+
+an_expr_node_ptr make_destructuring_field_element_expr(
+                                      a_variable_ptr     container,
+                                      a_field_ptr        field,
+                                      a_boolean          materialize_bit_field,
+                                      a_source_position  *pos)
+/*
+Synthesize the binding ui for field component container.field of a
+destructuring expansion (N5050 [stmt.expand]/5.3).  Return an expression
+denoting ui (an lvalue); the caller converts it to an xvalue when needed.
+This mirrors record_struct_binding_expr_for_field.  If materialize_bit_field
+is TRUE and field is a bit-field, apply the rvalue reference cast here, which
+materializes a temporary.  pos is the generated expression's position.  Return
+NULL if an error was diagnosed (e.g., a conversion to an inaccessible base
+class); the caller then abandons the expansion.
+*/
+{
+  an_operand            selector, result_opnd;
+  a_symbol_ptr          field_sym = symbol_for(field);
+  a_symbol_locator      field_loc;
+  an_expr_stack_entry   expr_stack_entry;
+  a_type_ptr            container_type = container->type,
+                        binding_type = field->type;
+  a_type_qualifier_set  container_tqs;
+  an_expr_node_ptr      result = NULL;
+
+  push_expr_stack(ek_normal, &expr_stack_entry,
+                  /*force_object_lifetime=*/FALSE,
+                  /*suppress_object_lifetime=*/FALSE);
+  make_lvalue_variable_operand(container, pos, pos, &selector,
+                               (a_ref_entry_ptr)NULL);
+  make_locator_for_symbol(field_sym, &field_loc);
+  cast_pointer_for_field_selection(&selector, /*is_arrow_operator=*/FALSE,
+                                   field_sym, field_sym,
+                                   /*access_control_error_reported=*/FALSE,
+                                   /*do_protected_member_check=*/TRUE, pos);
+  do_field_selection_operation(&selector, selector.type,
+                               /*is_arrow_operator=*/FALSE,
+                               /*compiler_generated=*/TRUE,
+                               &field_loc, pos, pos, (a_ref_entry_ptr)NULL,
+                               &result_opnd);
+  if (!is_error_operand(&result_opnd)) {
+    if (is_reference_type(container_type)) {
+      container_type = type_pointed_to(container_type);
+    }  /* if */
+    container_tqs = get_type_qualifiers(container_type);
+    if (is_reference_type(binding_type)) {
+      binding_type = type_pointed_to(binding_type);
+      container_tqs = TQ_NONE;
+    } else if (field->is_mutable) {
+      container_tqs &= ~TQ_CONST;
+    }  /* if */
+    binding_type = make_qualified_type(binding_type, container_tqs);
+    if (materialize_bit_field && field->is_bit_field) {
+      a_ruled_out_expr_kind_set  ruled_out_expr_kinds = 0;
+      /* Cast to decltype(ui)&&, not just to the intermediate prvalue. */
+      process_static_cast(make_rvalue_reference_type(binding_type),
+                          &result_opnd, pos, pos, /*is_safe_cast=*/FALSE,
+                          &ruled_out_expr_kinds);
+    } else {
+      a_variable_ptr  binding;
+      binding = alloc_temporary_variable(binding_type, /*force_static=*/FALSE);
+      set_up_destructuring_binding(binding, container, pos);
+      binding->init_kind = initk_binding;
+      binding->initializer.bound_expr = make_node_from_operand(&result_opnd);
+      make_lvalue_variable_operand(binding, pos, pos, &result_opnd,
+                                   (a_ref_entry_ptr)NULL);
+    }  /* if */
+    result = make_node_from_operand(&result_opnd);
+  }  /* if */
+  pop_expr_stack();
+  return result;
+}  /* make_destructuring_field_element_expr */
+
+
+an_expr_node_ptr make_destructuring_array_element_expr(
+                                               a_variable_ptr     container,
+                                               a_type_ptr         element_type,
+                                               a_targ_size_t      elem_idx,
+                                               a_source_position  *pos)
+/*
+Array counterpart of make_destructuring_field_element_expr: Create the binding
+ui for element elem_idx of container and return an expression denoting ui (an
+lvalue).  element_type is the array element type.  This mirrors
+record_struct_binding_expr_for_array_element.  pos is the generated
+expression's position.
+*/
+{
+  a_constant_ptr    n_constant = local_constant();
+  an_expr_node_ptr  c_node, n_node, subscript_expr, result_expr;
+
+  set_integer_constant(n_constant, (a_host_large_integer)elem_idx,
+                       targ_size_t_int_kind);
+  n_node = alloc_node_for_constant(alloc_shareable_constant(n_constant));
+  release_local_constant(&n_constant);
+  c_node = var_lvalue_expr(container);
+  if (is_reference_type(container->type)) {
+    c_node->is_lvalue = FALSE;
+    c_node = add_ref_indirection_to_node(c_node);
+  }  /* if */
+  c_node = conv_array_expr_to_pointer(c_node);
+  c_node->next = n_node;
+  subscript_expr = make_operator_node(eok_subscript, element_type, c_node);
+  subscript_expr->is_lvalue = TRUE;
+  if (strict_cpp17_eval_order) {
+    /* Not strictly necessary, but for consistency with other eok_subscript
+       operations. */
+    subscript_expr->variant.operation.eval_left_to_right = TRUE;
+  }  /* if */
+  subscript_expr->position = *pos;
+  {
+    a_variable_ptr  binding;
+    an_operand      binding_operand;
+    binding = alloc_temporary_variable(element_type, /*force_static=*/FALSE);
+    set_up_destructuring_binding(binding, container, pos);
+    binding->init_kind = initk_binding;
+    binding->initializer.bound_expr = subscript_expr;
+    make_lvalue_variable_operand(binding, pos, pos, &binding_operand,
+                                 (a_ref_entry_ptr)NULL);
+    result_expr = make_node_from_operand(&binding_operand);
+  }
+  return result_expr;
+}  /* make_destructuring_array_element_expr */
+
+
+an_expr_node_ptr make_destructuring_tuple_element_expr(
+                                         a_variable_ptr           container,
+                                         a_type_ptr               range_type,
+                                         a_targ_size_t            elem_idx,
+                                         a_source_position        *pos,
+                                         a_token_sequence_number  tsn,
+                                         a_boolean                is_constexpr,
+                                         a_boolean                group_temps,
+                                         a_boolean                *p_erroneous,
+                                         a_variable_ptr           *p_binding)
+/*
+Synthesize tuple binding ui for element elem_idx of container, whose
+referenced type is range_type, and set *p_binding.  Initialize the binding
+from its "get" call; the caller places that initialization before the element
+blocks.  Return an expression for vi (N5050 [stmt.expand]/5.3): an xvalue if
+container is an rvalue reference and Ti&& is an rvalue reference to an object
+type, otherwise an lvalue.  tsn is the token sequence number from which the
+get lookup is done; pos is the generated expression's position.  is_constexpr
+indicates whether the source for-range-declaration has a constexpr specifier.
+If group_temps is TRUE, use the current expression lifetime for temporaries
+instead of creating a lifetime for this initializer.  If an error is detected,
+set *p_erroneous to TRUE and return NULL; otherwise set it to FALSE.
+*/
+{
+  an_init_component_ptr  icp = NULL;
+  an_expr_node_ptr       elem_node = NULL;
+  a_boolean              lvalue_binding = FALSE, xvalue_binding = FALSE;
+  a_boolean              erroneous = FALSE;
+  a_type_ptr             element_type = get_tuple_element_type(elem_idx,
+                                                               range_type,
+                                                               pos);
+
+  if (is_error_type(element_type)) {
+    erroneous = TRUE;
+  } else {
+    /* determine_get_call_for_tuple_like_binding manages its own expression
+       stack (as it does when a structured binding declaration is processed),
+       so none may be pushed here. */
+    determine_get_call_for_tuple_like_binding(container, range_type,
+                                              elem_idx, pos, tsn, &icp,
+                                              &lvalue_binding);
+    if (icp == NULL || is_error_component(icp)) {
+      /* An error was already diagnosed. */
+      if (icp != NULL) free_init_component_list(icp);
+      erroneous = TRUE;
+    } else {
+      a_type_ptr  binding_type;
+      xvalue_binding = is_an_xvalue(operand_of_arg_list_elem(icp));
+      binding_type = tuple_like_element_binding_type(element_type,
+                                                     lvalue_binding,
+                                                     xvalue_binding,
+                                                     is_constexpr, pos);
+      if (is_error_type(binding_type)) {
+        free_init_component_list(icp);
+        erroneous = TRUE;
+      } else {
+        an_operand              elem_operand;
+        an_expr_stack_entry     expr_stack_entry, *saved_expr_stack;
+        an_object_lifetime_ptr  saved_curr_lifetime;
+        a_boolean               expr_stack_popped = FALSE;
+
+        /* Initialize the synthesized binding in the expression context that
+           owns the get-call temporaries, so reference binding can move their
+           destructions to the expansion scope. */
+        save_expr_stack(&saved_expr_stack);
+        saved_curr_lifetime = curr_object_lifetime;
+        if (!group_temps && curr_object_lifetime != NULL &&
+            lifetime_is(curr_object_lifetime, olk_expr_temporary)) {
+          curr_object_lifetime = curr_object_lifetime->parent_lifetime;
+        }  /* if */
+        push_expr_stack(ek_normal, &expr_stack_entry,
+                        /*force_object_lifetime=*/FALSE,
+                        /*suppress_object_lifetime=*/group_temps);
+        extract_operand_from_expression_component(icp, &elem_operand,
+                                                  /*free_icp=*/TRUE);
+        if (is_error_operand(&elem_operand)) {
+          discard_curr_expr_object_lifetime();
+          erroneous = TRUE;
+        } else {
+          *p_binding = alloc_temporary_variable(binding_type,
+                                                /*force_static=*/FALSE);
+          (*p_binding)->is_constexpr = is_constexpr;
+          set_up_destructuring_binding(*p_binding, container, pos);
+          erroneous = !bind_enhanced_for_variable(*p_binding, &elem_operand,
+                                                  &expr_stack_popped);
+          check_assertion(!expr_stack_popped);
+        }  /* if */
+        pop_expr_stack();
+        restore_expr_stack(saved_expr_stack);
+        curr_object_lifetime = saved_curr_lifetime;
+        if (!erroneous) {
+          elem_node = var_lvalue_expr(*p_binding);
+          if (is_any_reference_type(binding_type)) {
+            elem_node->is_lvalue = FALSE;
+            elem_node = add_ref_indirection_to_node(elem_node);
+          }  /* if */
+          if (!is_lvalue_reference_type(container->type) &&
+              !is_lvalue_reference_type(element_type) &&
+              !is_function_type(skip_reference_type(element_type))) {
+            elem_node->is_lvalue = FALSE;
+            elem_node->is_xvalue = TRUE;
+          }  /* if */
+          elem_node->position = *pos;
+        }  /* if */
+      }  /* if */
+    }  /* if */
+  }  /* if */
+  *p_erroneous = erroneous;
+  return elem_node;
+}  /* make_destructuring_tuple_element_expr */
+
+
 /*
 The state of the enclosing context that must be set aside while an expression
-is synthesized for the interpreter (see call_via_reflections and
-build_info_vector_construction), saved by push_synthesized_expr_context and
-put back by pop_synthesized_expr_context.
+is synthesized for the interpreter.
 */
 typedef struct {
   an_object_lifetime_ptr
@@ -52908,7 +53332,6 @@ region, in the context push_synthesized_expr_context sets up.
                                   &args,
                                   /*do_arg_dep_lookup=*/FALSE,
                                   /*use_pure_arg_dep_lookup=*/FALSE,
-                                  /*use_std_for_arg_dep_lookup=*/FALSE,
                                   /*try_surrogate_functions=*/FALSE,
                                   /*is_property=*/FALSE,
                                   /*compiler_generated=*/TRUE,
@@ -55813,6 +56236,16 @@ is TRUE if the expression is the immediate operand of an "&" operator.
                                  &sym->decl_position);
               sym->variant.constant = con;
             }  /* if */
+          } else if ((fund_sym->is_class_member ||
+                      symbol_is(fund_sym, sk_constant)) &&
+                     !fund_sym->potentially_overloaded &&
+                     !symbol_is_or_contains_template(fund_sym) &&
+                     !(is_simple_function_symbol(fund_sym) &&
+                       template_arg_list_for_symbol(fund_sym) != NULL)) {
+            /* A non-template member or enumerator cannot be named by a
+               template-id.  Non-member calls may still find a template
+               through ADL. */
+            sym = NULL;
           }  /* if */
         }  /* if */
         if (sym == NULL) {
@@ -57922,7 +58355,8 @@ position.
   value_initialization(type, /*copy_init_context=*/FALSE,
                        /*generate_il=*/TRUE, diag_pos,
                        (a_routine**)NULL, &is_constant,
-                       &is->init_dip, &is->init_con, is, (a_boolean*)NULL);
+                       &is->init_dip, &is->init_con, is,
+                       /*fold_to_constant=*/TRUE, (a_boolean*)NULL);
   if (is->init_dip != NULL) {
     wrap_up_dynamic_init_full_expression(is->init_dip);
   }  /* if */

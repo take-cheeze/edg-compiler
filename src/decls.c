@@ -1311,6 +1311,15 @@ and associated routines.
     } else if (curr_token == tok_microsoft_w64) {
       is_start = TRUE;
 #endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+    } else if (type_traits_helpers_enabled &&
+               curr_token == tok_identifier &&
+               locator_for_curr_id.symbol_header != NULL &&
+               is_intrinsic_type_transform_token() &&
+               next_token() == tok_lparen) {
+      /* The name of a type transform intrinsic, e.g., __remove_pointer.
+         It is promoted to a keyword only when the decl-specifiers are
+         scanned, so recognize it here. */
+      is_start = TRUE;
     } else if (curr_token == tok_identifier &&
                ((locator_for_curr_id.is_error &&
                  locator_for_curr_id.is_template_id) ||
@@ -3644,9 +3653,11 @@ when the declaration is a friend declaration within a class.
         kind == (a_symbol_kind)sk_function_template ||
         kind == (a_symbol_kind)sk_overloaded_function) {
       /* Okay to use other_decl. */
-    } else if (from_inline_namespace) {
-      /* An inline namespace member can be defined or redeclared using
-         a projection symbol. */
+    } else if (from_inline_namespace &&
+               (symbol_is(fund_other_decl, sk_variable) ||
+                is_function_or_template_symbol(fund_other_decl))) {
+      /* An inline namespace member variable or function can be defined or
+         redeclared using a projection symbol. */
     } else {
       if (!C_mode() && kind == (a_symbol_kind)sk_namespace_projection) {
         if (symbol_is(fund_other_decl, sk_routine) ||
@@ -6694,8 +6705,17 @@ function.
                    is_symbol_from_inline_namespace_of_scope(
                                        sym_for_inline_ns_check,
                                       parent_namespace->variant.assoc_scope)) {
-          /* A symbol found via an inline namespace -- this is okay. */
-          err = FALSE;
+          /* A symbol found via an inline namespace. */
+          if (symbol_is(sym_for_inline_ns_check, sk_variable) ||
+              is_function_or_template_symbol(sym_for_inline_ns_check)) {
+            /* This is okay. */
+            err = FALSE;
+          } else {
+            /* A type (or other entity) cannot be redeclared as a variable
+               or function. */
+            pos_sy_error(ec_not_compatible_with_previous_decl,
+                         &locator->source_position, sym_for_inline_ns_check);
+          }  /* if */
         } else if (nsp != NULL) {
           /* Namespace scope. */
           pos_stsy_error(ec_not_an_actual_member, &locator->source_position,
@@ -17897,8 +17917,8 @@ issue an error.
 #endif /* GNU_EXTENSIONS_ALLOWED */
 #if DECL_MODIFIERS_IN_USE
 
-static void check_variable_decl_modifiers(a_variable_ptr      var_ptr,
-                                          a_decl_parse_state  *dps)
+void check_variable_decl_modifiers(a_variable_ptr      var_ptr,
+                                   a_decl_parse_state  *dps)
 /*
 Check that the given variable's initialization (if any) is compatible with the
 declaration modifiers recorded in *dps.
@@ -18971,9 +18991,11 @@ a_boolean is_tuple_like_type(a_type_ptr     tp,
 /*
 If the given type is a tuple-like type, return TRUE and set n_elements to the
 number of elements in the tuple.  Set *p_err to TRUE if n_elements cannot be
-determined (and return FALSE in that case).  A type T is tuple-like if the
-expression "std::tuple_size<T>::value" is a valid integral constant expression.
-The value of that expression is the number of elements in the tuple.
+determined (and return FALSE in that case).  A type T is tuple-like if
+"std::tuple_size<T>" is a complete class type with a member named "value"
+(Core issue 2386).  The expression "std::tuple_size<T>::value" must then be a
+valid integral constant expression, and its value is the number of elements
+in the tuple.
 */
 {
   a_boolean           result = FALSE, err = FALSE;
@@ -19003,7 +19025,9 @@ The value of that expression is the number of elements in the tuple.
      size value. */
   value_sym = look_up_name_string_in_class("value", ts_inst, IDL_NO_OPTIONS);
   if (value_sym == NULL) {
-    cp = NULL;
+    /* Without a member named "value", the type is not tuple-like, and a
+       structured binding uses the data members instead (Core issue 2386). */
+    goto done;
   } else if (symbol_is(value_sym, sk_constant)) {
     cp = value_sym->variant.constant;
   } else if (symbol_is(value_sym, sk_variable)) {
@@ -19132,36 +19156,68 @@ done:
 }  /* get_tuple_element_type */
 
 
+a_type_ptr tuple_like_element_binding_type(a_type_ptr         element_type,
+                                           a_boolean          lvalue_binding,
+                                           a_boolean          xvalue_binding,
+                                           a_boolean          is_constexpr,
+                                           a_source_position  *diag_pos)
+/*
+Return the type of the binding variable for tuple-like element_type (from
+std::tuple_element).  A prvalue binding initializer yields element_type
+itself (qualified const for a constexpr binding if element_type is not a
+reference), while lvalue_binding and xvalue_binding select an lvalue or rvalue
+reference layer, collapsing reference types as needed.  diag_pos is the
+position for diagnostics.
+*/
+{
+  a_type_ptr  result;
+
+  if (!lvalue_binding && !xvalue_binding) {
+    result = element_type;
+    if (is_constexpr && !is_any_reference_type(result)) {
+      result = make_qualified_type(result, TQ_CONST);
+    }  /* if */
+  } else if (is_reference_type(element_type)) {
+    result = make_reference_to_reference(element_type,
+                                         /*rvalue_ref=*/!lvalue_binding,
+                                         /*tracking_ref=*/FALSE, TQ_NONE,
+                                         diag_pos, (a_boolean*)NULL);
+  } else {
+    result = lvalue_binding ? make_reference_type(element_type)
+                            : make_rvalue_reference_type(element_type);
+  }  /* if */
+  return result;
+}  /* tuple_like_element_binding_type */
+
+
 static a_type_ptr tuple_like_binding_type(a_variable_ptr     container,
+                                          a_variable_ptr     binding,
                                           a_type_ptr         tp,
                                           a_targ_size_t      elem_idx,
                                           a_source_position  *diag_pos,
                                           an_init_component  **p_icp)
 /*
-Return the type of a binding variable for a tuple-like container.  tp
-represents the container type E (from the container e represented by container)
-and elem_idx is the element number n (starting at zero) being bound to.  The
-returned type entry is the type obtained from instantiating
-std::tuple_element<n, E>::type, but with an lvalue or rvalue reference layer
-applied to it: an lvalue reference if the initializer for the binding is an
-lvalue and an rvalue reference otherwise.  The initializer for the binding is
-returned in *p_icp.  If E is a class type with a member "get", that initializer
-is "e.get<n>()"; otherwise, it is "get<n>(e)" where "get" is looked up using
-argument-dependent lookup only.
+Return the type of binding for the tuple-like container, whose type E is tp.
+The type is std::tuple_element<elem_idx, E>::type with an lvalue reference
+layer if the initializer is an lvalue, and an rvalue reference layer otherwise
+(collapsing references as needed).  Return the initializer in *p_icp: it is
+e.get<elem_idx>() or get<elem_idx>(e), where e denotes container.  Use the
+binding's token sequence number for argument-dependent lookup of get and
+report diagnostics at diag_pos.
 */
 {
   a_type_ptr  e_type;
   a_boolean   lvalue_binding;
+  a_token_sequence_number
+              tsn;
 
   e_type = get_tuple_element_type(elem_idx, tp, diag_pos);
   if (is_error_type(e_type)) goto done;
   /* Determine the initializer. */
+  tsn = symbol_for(binding)->token_sequence_number;
   determine_get_call_for_tuple_like_binding(container, tp, elem_idx,
-                                            diag_pos, p_icp,
+                                            diag_pos, tsn, p_icp,
                                             &lvalue_binding);
-  /* Add a reference on top of e_type, applying the reference-collapsing
-     rules if needed.  An lvalue reference is added if lvalue_binding is
-     TRUE, an rvalue reference otherwise. */
   if (is_reference_type(e_type)) {
     e_type = make_reference_to_reference(e_type,
                                          /*rvalue_ref=*/!lvalue_binding,
@@ -19176,7 +19232,7 @@ done:
 }  /* tuple_like_binding_type */
 
 
-static a_field_ptr next_bindable_field(a_field_ptr field)
+a_field_ptr next_bindable_field(a_field_ptr field)
 /*
 Given a pointer to a field (or NULL), return a pointer to the first field at
 or after the given field that a structured binding can bind to.  If there is
@@ -19212,19 +19268,17 @@ fields are unnamed bit fields.  Otherwise, return its list of fields.
 }  /* get_direct_fields_if_nonempty */
 
 
-static a_boolean check_simple_struct_for_binding(
-                                               a_type_ptr         tp,
-                                               a_targ_size_t      *n_elements,
-                                               a_field_ptr        *p_fields,
-                                               a_boolean          for_decltype,
-                                               a_source_position  *pos)
+static a_boolean check_simple_struct_for_binding(a_type_ptr        tp,
+                                                 a_targ_size_t     *n_elements,
+                                                 a_field_ptr       *p_fields,
+                                                 a_source_position *pos)
 /*
 Return TRUE if the given type is a simple class type whose nonstatic data
 members are all direct members or all members of the same unambiguous base
 class.  If so, set *n_elements to the number of such data members and
 *p_fields to the list of fields to bind to (this list may include unnamed bit
 fields that should not be bound to).  Otherwise, issue a diagnostic at the
-given position unless for_decltype is TRUE.
+given position.
 */
 {
   a_boolean    result = TRUE;
@@ -19234,14 +19288,10 @@ given position unless for_decltype is TRUE.
   complete_type_is_needed(tp);
   if (tp->kind != (a_type_kind)tk_struct &&
       tp->kind != (a_type_kind)tk_class) {
-    if (!for_decltype) {
-      pos_ty_error(ec_invalid_struct_binding_type, pos, tp);
-    }  /* if */
+    pos_ty_error(ec_invalid_struct_binding_type, pos, tp);
     result = FALSE;
   } else if (class_type_supp(tp)->is_lambda_closure_class) {
-    if (!for_decltype) {
-      pos_error(ec_struct_binding_lambda, pos);
-    }  /* if */
+    pos_error(ec_struct_binding_lambda, pos);
     result = FALSE;
   } else {
     a_base_class_ptr  bcp = base_classes_of(tp);
@@ -19254,9 +19304,7 @@ given position unless for_decltype is TRUE.
       a_field_ptr  base_fields = get_direct_fields_if_nonempty(bcp->type);
       if (base_fields != NULL) {
         if (fields != NULL) {
-          if (!for_decltype) {
-            pos_ty_error(ec_invalid_struct_binding_type, pos, tp);
-          }  /* if */
+          pos_ty_error(ec_invalid_struct_binding_type, pos, tp);
           result = FALSE;
           break;
         } else {
@@ -19272,9 +19320,7 @@ given position unless for_decltype is TRUE.
         n += 1;
         if (fp->is_anonymous_parent_object ||
             field_is_property_or_event(fp)) {
-          if (!for_decltype) {
-            pos_ty_error(ec_invalid_struct_binding_type, pos, tp);
-          }  /* if */
+          pos_ty_error(ec_invalid_struct_binding_type, pos, tp);
           result = FALSE;
           break;
         }  /* if */
@@ -19288,6 +19334,110 @@ given position unless for_decltype is TRUE.
   }  /* if */
   return result;
 }  /* check_simple_struct_for_binding */
+
+
+static a_boolean struct_binding_member_is_accessible(a_field_ptr  fp)
+/*
+Return TRUE if the nonstatic data member fp is accessible where the structured
+binding is declared (N5050 [dcl.struct.bind]/8).  Emulated versions before
+P0969R0 require public members; GCC also rejects protected members if the
+context lacks member-access privilege.
+*/
+{
+  a_boolean  inaccessible;
+
+  if (clang_version_is(<80000) || gpp_version_is(<80000) ||
+      ms_version_is(<1915)) {
+    inaccessible = fp->source_corresp.access != as_public;
+  } else {
+    inaccessible = !have_access_to_symbol(symbol_for(fp)) ||
+                   (gpp_version_is(any_version) &&
+                    fp->source_corresp.access == as_protected &&
+                    !have_member_access_privilege(parent_class_of(fp)));
+  }  /* if */
+  return !inaccessible;
+}  /* struct_binding_member_is_accessible */
+
+
+a_boolean determine_struct_binding_components(
+                                        a_type_ptr         type,
+                                        a_targ_size_t      *p_n_elements,
+                                        a_field_ptr        *p_fields,
+                                        a_boolean          *p_is_array_case,
+                                        a_boolean          *p_is_tuple_case,
+                                        a_boolean          check_member_access,
+                                        a_source_position  *pos)
+/*
+Return TRUE if type can be bound by a structured binding declaration (N5050
+[dcl.struct.bind]): an array with a known bound, a tuple-like type, or a
+simple struct.  Set *p_n_elements to the binding size, *p_fields to the
+simple-struct fields (NULL otherwise), and *p_is_array_case and
+*p_is_tuple_case for the case.  If check_member_access is TRUE, the
+simple-struct fields must also be accessible.  Diagnose errors at pos and
+return FALSE.  Tuple-like takes precedence over the simple-struct case; a
+malformed std::tuple_size is not retried as a simple struct.  This analysis
+is shared by structured binding declarations and destructuring expansion
+statements.
+*/
+{
+  a_boolean   result = FALSE;
+  a_type_ptr  base_type = skip_typerefs(type);
+
+  *p_n_elements = 0;
+  *p_fields = NULL;
+  *p_is_array_case = FALSE;
+  *p_is_tuple_case = FALSE;
+  if (type_is(base_type, tk_array)) {
+    *p_is_array_case = TRUE;
+    if (is_incomplete_array_type(type) || is_vla_type(type)) {
+      /* An array of unknown bound or run-time length has no binding size
+         (N5050 [dcl.struct.bind]/6). */
+      pos_ty_error(ec_invalid_struct_binding_type, pos, base_type);
+    } else {
+      *p_n_elements = base_type->variant.array.variant.number_of_elements;
+      result = TRUE;
+    }  /* if */
+  } else if (type_is(base_type, tk_union)) {
+    /* Reject unions before the tuple-like case (N5050 [dcl.pre]/7), even
+       though std::tuple_size can be specialized for a union. */
+    pos_ty_error(ec_invalid_struct_binding_type, pos, base_type);
+  } else {
+    /* Try the tuple protocol for any remaining type: E need not be a class
+       type (N5050 [dcl.struct.bind]/7). */
+    a_boolean  tuple_err = FALSE;
+
+    if (is_tuple_like_type(type, p_n_elements, &tuple_err)) {
+      *p_is_tuple_case = TRUE;
+      result = TRUE;
+    } else if (!tuple_err &&
+               (type_is(base_type, tk_class) ||
+                type_is(base_type, tk_struct))) {
+      complete_type_is_needed(type);
+      if (is_incomplete_type(type)) {
+        issue_incomplete_type_diag(pos, type);
+      } else if (check_simple_struct_for_binding(type, p_n_elements, p_fields,
+                                                 pos)) {
+        result = TRUE;
+        if (check_member_access) {
+          a_field_ptr  fp;
+          for (fp = next_bindable_field(*p_fields); fp != NULL;
+               fp = next_bindable_field(fp->next)) {
+            if (!struct_binding_member_is_accessible(fp)) {
+              pos_sy_error(ec_struct_binding_private_member, pos,
+                           symbol_for(fp));
+              result = FALSE;
+              break;
+            }  /* if */
+          }  /* for */
+        }  /* if */
+      }  /* if */
+    } else if (!tuple_err) {
+      /* Other types (e.g., scalars) cannot be bound. */
+      pos_ty_error(ec_invalid_struct_binding_type, pos, base_type);
+    }  /* if */
+  }  /* if */
+  return result;
+}  /* determine_struct_binding_components */
 
 
 static a_variable_ptr declare_struct_binding_variable(
@@ -19486,18 +19636,16 @@ can be fully determined.
       expect_error();
     } else if (is_template_dependent_type(container_type)) {
       dependent_case = TRUE;
-    } else if (is_array_type(container_type)) {
-      array_case = TRUE;
-      n_elements = skip_typerefs(container_type)
-                                   ->variant.array.variant.number_of_elements;
-    } else if (is_tuple_like_type(container_type, &n_elements, &err)) {
-      tuple_case = TRUE;
-    } else if (check_simple_struct_for_binding(container_type, &n_elements,
-                                               &fp, /*for_decltype=*/FALSE,
+    } else if (!determine_struct_binding_components(
+                                               container_type, &n_elements,
+                                               &fp, &array_case, &tuple_case,
+                                               /*check_member_access=*/FALSE,
                                                &dps->declarator_pos)) {
-      struct_case = TRUE;
-    } else {
+      /* This also rejects tuple-like unions and arrays of unknown bound or
+         runtime length, as required for structured bindings. */
       err = TRUE;
+    } else if (!array_case && !tuple_case) {
+      struct_case = TRUE;
     }  /* if */
     binding_entry = container->variant.bindings;
     binding_tail = &container->variant.bindings;
@@ -19567,7 +19715,7 @@ can be fully determined.
     } else if (array_case) {
       btype = array_element_type(container_type);
     } else if (tuple_case) {
-      btype = tuple_like_binding_type(container, container_type, n-1,
+      btype = tuple_like_binding_type(container, vp, container_type, n-1,
                                       &dps->declarator_pos, &icp);
       if (is_error_type(btype)) {
         err = TRUE;
@@ -19587,17 +19735,7 @@ can be fully determined.
         tqs &= ~TQ_CONST;
       }  /* if */
       btype = make_qualified_type(btype, tqs);
-      if ((clang_version_is(<80000) || gpp_version_is(<80000) ||
-           ms_version_is(<1915)) ? fp->source_corresp.access != as_public
-                                 : !have_access_to_symbol(symbol_for(fp)) ||
-          (gpp_version_is(any_version) &&
-           fp->source_corresp.access == as_protected &&
-           !have_member_access_privilege(parent_class_of(fp)))) {
-        /* The original specification for structured bindings only permitted
-           binding public members.  P0969R0 changed the rule to just requiring
-           that the members be accessible.  GCC and Clang both added support
-           for this change in their version 8.x, but GCC appears to have
-           excluded protected member access. */
+      if (!struct_binding_member_is_accessible(fp)) {
         pos_sy_error(ec_struct_binding_private_member,
                      &vp->source_corresp.decl_position, symbol_for(fp));
         err = TRUE;

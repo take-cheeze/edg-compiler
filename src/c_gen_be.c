@@ -1558,9 +1558,84 @@ if unreferenced.
       strcmp((name), "__builtin_va_alist") == 0)))
 
 
+static a_boolean has_char_storage(a_variable_ptr variable)
+/*
+Return TRUE if the given variable is an object of an empty class, or an array
+of such objects, whose class is generated as an empty struct (which has size
+zero in GNU C).  Such a variable is given storage of the C++ size of its type
+as an array of char, and references to it convert the address of that storage
+to a pointer to the type of the variable.  Otherwise, writing the bytes of
+the object (e.g., with memcpy) would overwrite other objects.  Parameters,
+whose type determines how they are passed, are handled separately (see
+param_has_char_storage).
+*/
+{
+  a_boolean  result = FALSE;
+  a_type_ptr type = skip_typerefs(variable->type);
+
+  if (!variable->is_parameter && type->size != 0) {
+    if (is_array_type(type) && !is_vla_type(type)) {
+      type = f_skip_typerefs(underlying_array_element_type(type));
+    }  /* if */
+    result = is_class_struct_union_type(type) &&
+             type->generated_as_empty_struct;
+  }  /* if */
+  return result;
+}  /* has_char_storage */
+
+
+static a_boolean param_has_char_storage(a_variable_ptr variable)
+/*
+Return TRUE if the given variable is a parameter passed by value whose type
+is an empty class generated as an empty struct (see has_char_storage).  The
+parameter itself has size zero in GNU C, so the function body declares a
+local array of char of the C++ size of the type (named as the parameter
+with a "__s" suffix; see dump_param_char_storage) and references to the
+parameter use that storage instead.  The value of the parameter need not be
+copied, as an empty class has no state.
+*/
+{
+  a_boolean  result = FALSE;
+  a_type_ptr type = skip_typerefs(variable->type);
+
+  if (variable->is_parameter && !variable->is_this_parameter &&
+      type->size != 0) {
+    result = is_class_struct_union_type(type) &&
+             type->generated_as_empty_struct;
+  }  /* if */
+  return result;
+}  /* param_has_char_storage */
+
+
+static void dump_declared_variable_name(a_variable_ptr variable);
+static void dump_cast_to_pointer_to(a_type_ptr type);
+
 static void dump_variable_name(a_variable_ptr variable)
 /*
-Print the name of the indicated variable.
+Print a reference to the indicated variable.  This is usually just its name;
+see has_char_storage and param_has_char_storage for exceptions.
+*/
+{
+  if (has_char_storage(variable)) {
+    write_tok_str("(*");
+    dump_cast_to_pointer_to(variable->type);
+    dump_declared_variable_name(variable);
+    write_tok_ch(')');
+  } else if (param_has_char_storage(variable)) {
+    write_tok_str("(*");
+    dump_cast_to_pointer_to(variable->type);
+    dump_declared_variable_name(variable);
+    write_str("__s");
+    write_tok_ch(')');
+  } else {
+    dump_declared_variable_name(variable);
+  }  /* if */
+}  /* dump_variable_name */
+
+
+static void dump_declared_variable_name(a_variable_ptr variable)
+/*
+Print the name of the indicated variable, as used in its declaration.
 */
 {
   if (entry_routine_scope != NULL &&
@@ -1657,7 +1732,7 @@ Print the name of the indicated variable.
     /* Nothing special about this case. */
     dump_name(&variable->source_corresp);
   }  /* if */
-}  /* dump_variable_name */
+}  /* dump_declared_variable_name */
 
 
 static void dump_type_name(a_type_ptr type)
@@ -2073,7 +2148,7 @@ parameter variable.
 {
   if (param_var != NULL) {
     for (;;) {
-      dump_variable_name(param_var);
+      dump_declared_variable_name(param_var);
       /* Stop after the last parameter. */
       param_var = param_var->next;
       if (param_var == NULL) break;
@@ -2430,7 +2505,7 @@ name is non-NULL.
   } else if (scp != NULL) {
     /* Write the name. */
     if (var != NULL) {
-      dump_variable_name(var);
+      dump_declared_variable_name(var);
     } else if (field != NULL) {
       dump_field_name(field);
     } else if (rout != NULL && rout->superseded_external) {
@@ -5465,21 +5540,143 @@ type of the variable to which it refers.
 #endif /* !STANDALONE_C_GEN_BE */
 #endif /* CHECKING */
 
+static a_boolean has_zero_constant_dimension(a_type_ptr type)
+/*
+type is an array type.  Return TRUE if any of its dimensions that are not
+variable is zero, i.e., if the array has size zero whatever the values of
+its variable dimensions (if any).
+*/
+{
+  a_boolean result = FALSE;
+
+  do {
+    if (!type->variant.array.is_vla &&
+        type->variant.array.variant.number_of_elements == 0) {
+      result = TRUE;
+      break;
+    }  /* if */
+    type = f_skip_typerefs(type->variant.array.element_type);
+  } while (is_array_type(type));
+  return result;
+}  /* has_zero_constant_dimension */
+
+
+static a_type_ptr empty_struct_pointee(a_type_ptr type)
+/*
+If type is a pointer to a struct that has been generated as empty, or to an
+array (of any rank, possibly variable-length, and of nonzero size) of such
+structs, return the type pointed to.  Otherwise, return NULL.  The type
+pointed to has size zero in the generated code, so pointer arithmetic on
+such a pointer is done on char * and scaled by the number of structs in the
+type pointed to (see dump_empty_struct_pointee_size).  As with an array of
+size zero, a variable-length array with a constant dimension of zero is
+excluded: scaling by its size would multiply by zero (and the difference of
+two pointers would divide by zero at run time).
+*/
+{
+  a_type_ptr pointee = NULL;
+
+  if (is_pointer_type(type)) {
+    pointee = f_skip_typerefs(type_pointed_to(type));
+    if (pointee->generated_as_empty_struct) {
+      /* A pointer to an empty struct. */
+    } else if (is_array_type(pointee) &&
+               f_skip_typerefs(underlying_array_element_type(pointee))->
+                                                 generated_as_empty_struct &&
+               (is_vla_type(pointee) ? !has_zero_constant_dimension(pointee)
+                                     : pointee->size != 0)) {
+      /* A pointer to an array of empty structs. */
+    } else {
+      pointee = NULL;
+    }  /* if */
+  }  /* if */
+  return pointee;
+}  /* empty_struct_pointee */
+
+
+static a_boolean empty_struct_pointee_size_is_one(a_type_ptr pointee)
+/*
+pointee is a type returned by empty_struct_pointee.  Return TRUE if it
+contains exactly one struct, i.e., if pointer arithmetic on char * need not
+be scaled.
+*/
+{
+  return pointee->generated_as_empty_struct ||
+         (!is_vla_type(pointee) && pointee->size == 1);
+}  /* empty_struct_pointee_size_is_one */
+
+
+static void dump_empty_struct_pointee_size(a_type_ptr pointee)
+/*
+pointee is a type returned by empty_struct_pointee.  Put out the number of
+structs it contains, by which pointer arithmetic on char * is scaled.  For
+a variable-length array, this is the product of the dimensions, where each
+variable dimension is put out as in its array declarator (i.e., using the
+variable holding the value of the dimension, if any), e.g.,
+"((long)__T1*(long)__T2*3)" for an array of type "S[n][m][3]".  The
+number has the (signed) type ptrdiff_t, so that the scaling neither
+overflows a narrower integer operand nor makes a pointer difference
+unsigned.
+*/
+{
+  const char *ptrdiff_name = int_kind_name_full(targ_ptrdiff_t_int_kind,
+                                                /*for_generated_code=*/TRUE);
+
+  if (!is_vla_type(pointee)) {
+    write_tok_str("((");
+    write_tok_str(ptrdiff_name);
+    write_tok_ch(')');
+    write_unsigned_num((a_host_large_unsigned)pointee->size);
+    write_tok_ch(')');
+  } else {
+    a_type_ptr    type = pointee;
+    a_targ_size_t constant_factor = 1;
+    write_tok_ch('(');
+    do {
+      if (type->variant.array.is_vla) {
+        a_vla_dimension_ptr vlap;
+        check_assertion(type->variant.array.has_assoc_vla_dimension);
+        vlap = find_vla_dimension(type);
+        write_tok_ch('(');
+        write_tok_str(ptrdiff_name);
+        write_tok_ch(')');
+#if DO_IL_LOWERING && !LOWER_VARIABLE_LENGTH_ARRAYS
+        if (vlap->dimension_variable != NULL) {
+          dump_variable_name(vlap->dimension_variable);
+        } else
+#endif /* DO_IL_LOWERING && !LOWER_VARIABLE_LENGTH_ARRAYS */
+        {
+          write_tok_ch('(');
+          dump_expression(vlap->dimension_expr);
+          write_tok_ch(')');
+        }  /* if */
+        write_tok_ch('*');
+      } else {
+        constant_factor *= type->variant.array.variant.number_of_elements;
+      }  /* if */
+      type = f_skip_typerefs(type->variant.array.element_type);
+    } while (is_array_type(type));
+    write_unsigned_num((a_host_large_unsigned)constant_factor);
+    write_tok_ch(')');
+  }  /* if */
+}  /* dump_empty_struct_pointee_size */
+
+
 static a_boolean cast_to_ptr_to_empty_struct(a_type_ptr type,
                                              a_boolean  *parens_needed)
 /*
 If the given type (the result type of an expression) is a pointer to a
-struct that has been generated as empty, put out a cast to the specified
-type and return TRUE.  If *parens_needed is FALSE, precede the cast with
-a left parenthesis and set *parens_needed to TRUE.  This is used to
-reverse the effect of casting operands of the expression to char * to
-allow them to be used in pointer arithmetic in spite of the zero size.
+struct that has been generated as empty (or to an array of such structs;
+see empty_struct_pointee), put out a cast to the specified type and return
+TRUE.  If *parens_needed is FALSE, precede the cast with a left parenthesis
+and set *parens_needed to TRUE.  This is used to reverse the effect of
+casting operands of the expression to char * to allow them to be used in
+pointer arithmetic in spite of the zero size.
 */
 {
   a_boolean did_cast = FALSE;
 
-  if (is_pointer_type(type) &&
-      f_skip_typerefs(type_pointed_to(type))->generated_as_empty_struct) {
+  if (empty_struct_pointee(type) != NULL) {
     if (!*parens_needed) {
       /* We must supply parentheses to enclose the added cast. */
       *parens_needed = TRUE;
@@ -5496,14 +5693,12 @@ allow them to be used in pointer arithmetic in spite of the zero size.
 static void dump_lvalue_ptr_to_empty_struct(an_expr_node_ptr expr)
 /*
 expr is an lvalue node whose type is a pointer to a struct that has been
-generated as empty.  In order for this lvalue to be usable in pointer
-arithmetic expressions, it must be cast to an lvalue pointer to char *,
-which this function does.
+generated as empty (see empty_struct_pointee).  In order for this lvalue to
+be usable in pointer arithmetic expressions, it must be cast to an lvalue
+pointer to char *, which this function does.
 */
 {
-  check_assertion(is_pointer_type(expr->type) &&
-                  f_skip_typerefs(type_pointed_to(expr->type))->
-                                                   generated_as_empty_struct &&
+  check_assertion(empty_struct_pointee(expr->type) != NULL &&
                   expr->is_lvalue);
   write_tok_str("(*(char **)&");
   dump_expr_with_parens(expr);
@@ -5511,24 +5706,67 @@ which this function does.
 }  /* dump_lvalue_ptr_to_empty_struct */
 
 
-static void dump_possible_ptr_to_empty_struct(an_expr_node_ptr expr)
+static void dump_possible_ptr_to_empty_struct(an_expr_node_ptr expr,
+                                              a_type_ptr       pointee)
 /*
 expr is an operand of a pointer arithmetic operation (it need not be the
 pointer operand).  If it is a pointer to struct that has been generated as
-empty, cast it to char * to give it the right element size for the
-computation.  Otherwise, just dump the expression normally.
+empty (see empty_struct_pointee), cast it to char * to give it the right
+element size for the computation.  Otherwise, if pointee (the value of
+empty_struct_pointee for the pointer operand) is non-NULL, expr is the
+integer operand, so scale it by the size of pointee if necessary.
+Otherwise, just dump the expression normally.
 */
 {
-  if (is_pointer_type(expr->type) &&
-      f_skip_typerefs(type_pointed_to(expr->type))->
-                                                   generated_as_empty_struct) {
+  if (empty_struct_pointee(expr->type) != NULL) {
     write_tok_str("((char *)");
     dump_expr_with_parens(expr);
+    write_tok_ch(')');
+  } else if (pointee != NULL && !empty_struct_pointee_size_is_one(pointee)) {
+    write_tok_str("((");
+    dump_expression(expr);
+    write_tok_str(")*");
+    dump_empty_struct_pointee_size(pointee);
     write_tok_ch(')');
   } else {
     dump_expr_with_parens(expr);
   }  /* if */
 }  /* dump_possible_ptr_to_empty_struct */
+
+
+static void dump_incr_decr_of_ptr_to_empty_struct(an_expr_node_ptr operand,
+                                                  a_boolean        is_incr,
+                                                  a_boolean        is_prefix)
+/*
+Dump an increment (if is_incr) or decrement of operand, a pointer to struct
+that has been generated as empty (see empty_struct_pointee), as a prefix
+(if is_prefix) or postfix operation on operand cast to an lvalue of type
+char * (see dump_lvalue_ptr_to_empty_struct).  When the size of the type
+pointed to is not 1, use "(p += size)" for "++p" and "((p += size) - size)"
+for "p++" (and similarly for decrements).  The caller casts the result back
+to the type of operand (see cast_to_ptr_to_empty_struct).
+*/
+{
+  a_type_ptr pointee = empty_struct_pointee(operand->type);
+
+  if (empty_struct_pointee_size_is_one(pointee)) {
+    if (is_prefix) write_tok_str(is_incr ? "++" : "--");
+    dump_lvalue_ptr_to_empty_struct(operand);
+    if (!is_prefix) write_tok_str(is_incr ? "++" : "--");
+  } else {
+    write_tok_ch('(');
+    if (!is_prefix) write_tok_ch('(');
+    dump_lvalue_ptr_to_empty_struct(operand);
+    write_tok_str(is_incr ? " += " : " -= ");
+    dump_empty_struct_pointee_size(pointee);
+    write_tok_ch(')');
+    if (!is_prefix) {
+      write_tok_str(is_incr ? " - " : " + ");
+      dump_empty_struct_pointee_size(pointee);
+      write_tok_ch(')');
+    }  /* if */
+  }  /* if */
+}  /* dump_incr_decr_of_ptr_to_empty_struct */
 
 #if SUNPRO_C_IS_C_GEN_BE_TARGET
 
@@ -5846,6 +6084,8 @@ there's some possibility of precedence confusion and need_parens is TRUE.
 #endif /* !C_GEN_BE_GENERATES_ANSI_C */
   a_boolean                      ptr_to_empty_struct_case = FALSE;
   a_boolean                      pointer_arithmetic_op = FALSE;
+  a_type_ptr                     empty_struct_pointee_type = NULL;
+  a_boolean                      scaled_pdiff = FALSE;
   an_expr_node_ptr               ptr_operand;
   a_boolean                      comma_case;
 
@@ -6092,13 +6332,13 @@ there's some possibility of precedence confusion and need_parens is TRUE.
           ptr_to_empty_struct_case = cast_to_ptr_to_empty_struct(expr->type,
                                                                  &need_parens);
           if (ptr_to_empty_struct_case) {
-            dump_lvalue_ptr_to_empty_struct(operand_1);
+            dump_incr_decr_of_ptr_to_empty_struct(operand_1,
+                                                  /*is_incr=*/TRUE,
+                                                  /*is_prefix=*/FALSE);
+            write_tok_ch(')');
           } else {
             dump_expr_with_parens(operand_1);
-          }  /* if */
-          write_tok_str("++");
-          if (ptr_to_empty_struct_case) {
-            write_tok_ch(')');
+            write_tok_str("++");
           }  /* if */
 #if !C_GEN_BE_GENERATES_ANSI_C
           end_adjust_bit_field_value(expr);
@@ -6113,11 +6353,13 @@ there's some possibility of precedence confusion and need_parens is TRUE.
 #endif /* !C_GEN_BE_GENERATES_ANSI_C */
           ptr_to_empty_struct_case = cast_to_ptr_to_empty_struct(expr->type,
                                                                  &need_parens);
-          write_tok_str("++");
           if (ptr_to_empty_struct_case) {
-            dump_lvalue_ptr_to_empty_struct(operand_1);
+            dump_incr_decr_of_ptr_to_empty_struct(operand_1,
+                                                  /*is_incr=*/TRUE,
+                                                  /*is_prefix=*/TRUE);
             write_tok_ch(')');
           } else {
+            write_tok_str("++");
             dump_expr_with_parens(operand_1);
           }  /* if */
 #if !C_GEN_BE_GENERATES_ANSI_C
@@ -6134,13 +6376,13 @@ there's some possibility of precedence confusion and need_parens is TRUE.
           ptr_to_empty_struct_case = cast_to_ptr_to_empty_struct(expr->type,
                                                                  &need_parens);
           if (ptr_to_empty_struct_case) {
-            dump_lvalue_ptr_to_empty_struct(operand_1);
+            dump_incr_decr_of_ptr_to_empty_struct(operand_1,
+                                                  /*is_incr=*/FALSE,
+                                                  /*is_prefix=*/FALSE);
+            write_tok_ch(')');
           } else {
             dump_expr_with_parens(operand_1);
-          }  /* if */
-          write_tok_str("--");
-          if (ptr_to_empty_struct_case) {
-            write_tok_ch(')');
+            write_tok_str("--");
           }  /* if */
 #if !C_GEN_BE_GENERATES_ANSI_C
           end_adjust_bit_field_value(expr);
@@ -6155,11 +6397,13 @@ there's some possibility of precedence confusion and need_parens is TRUE.
 #endif /* !C_GEN_BE_GENERATES_ANSI_C */
           ptr_to_empty_struct_case = cast_to_ptr_to_empty_struct(expr->type,
                                                                  &need_parens);
-          write_tok_str("--");
           if (ptr_to_empty_struct_case) {
-            dump_lvalue_ptr_to_empty_struct(operand_1);
+            dump_incr_decr_of_ptr_to_empty_struct(operand_1,
+                                                  /*is_incr=*/FALSE,
+                                                  /*is_prefix=*/TRUE);
             write_tok_ch(')');
           } else {
+            write_tok_str("--");
             dump_expr_with_parens(operand_1);
           }  /* if */
 #if !C_GEN_BE_GENERATES_ANSI_C
@@ -6365,9 +6609,12 @@ process_assignment:
             write_tok_str("(0,");
           }  /* if */
 #endif /* !C_GEN_BE_GENERATES_ANSI_C */
-          dump_expr_with_parens(operand_2);
           if (ptr_to_empty_struct_case) {
+            dump_possible_ptr_to_empty_struct(operand_2,
+                                        empty_struct_pointee(operand_1->type));
             write_tok_ch(')');
+          } else {
+            dump_expr_with_parens(operand_2);
           }  /* if */
 #if !C_GEN_BE_GENERATES_ANSI_C
           if (remainder_special_case) write_tok_ch(')');
@@ -6443,15 +6690,18 @@ process_assignment:
         case eok_subscript:
           ptr_operand = subscript_or_padd_pointer_operand(expr);
           check_assertion(is_pointer_type(ptr_operand->type));
-          if (f_skip_typerefs(type_pointed_to(ptr_operand->type))->
-                                                   generated_as_empty_struct) {
+          empty_struct_pointee_type =
+                                empty_struct_pointee(ptr_operand->type);
+          if (empty_struct_pointee_type != NULL) {
             /* In order to do the pointer arithmetic required for the
                subscripting operation, the pointer must be cast to char *
                to get the appropriate size for the elements, and the result
                must be cast back to the appropriate element type.  It's
                easier to deal with the casts in the pointer-addition form,
                so we use that instead of the subscript notation: if p is a
-               pointer to S, p[i] becomes (*(S *)(((char *)p)+i)). */
+               pointer to S, p[i] becomes (*(S *)(((char *)p)+i)).  (For a
+               pointer to an array of such structs, i is scaled by the size
+               of the array; see empty_struct_pointee.) */
             if (!need_parens) {
               write_tok_ch('(');
               need_parens = TRUE;
@@ -6459,9 +6709,11 @@ process_assignment:
             write_tok_ch('*');
             dump_cast(ptr_operand->type);
             write_tok_ch('(');
-            dump_possible_ptr_to_empty_struct(operand_1);
+            dump_possible_ptr_to_empty_struct(operand_1,
+                                               empty_struct_pointee_type);
             write_tok_str(" + ");
-            dump_possible_ptr_to_empty_struct(operand_2);
+            dump_possible_ptr_to_empty_struct(operand_2,
+                                               empty_struct_pointee_type);
             write_tok_ch(')');
           } else {
             dump_expr_with_parens(operand_1);
@@ -6798,7 +7050,14 @@ process_assignment:
           }  /* if */
           dump_expr_with_parens(operand_1);
           write_tok_ch(',');
-          dump_expr_with_parens(operand_2);
+          if (is_variable_node(operand_2) &&
+              param_has_char_storage(node_variable(operand_2))) {
+            /* va_start needs the name of the last declared parameter, not
+               the replacement storage used for ordinary expressions. */
+            dump_declared_variable_name(node_variable(operand_2));
+          } else {
+            dump_expr_with_parens(operand_2);
+          }  /* if */
           write_tok_ch(')');
           enable_line_wrapping();
           goto done_with_operation;
@@ -6871,6 +7130,22 @@ process_assignment:
       if (pointer_arithmetic_op) {
         ptr_to_empty_struct_case = cast_to_ptr_to_empty_struct(expr->type,
                                                                &need_parens);
+        empty_struct_pointee_type = empty_struct_pointee(operand_1->type);
+        if (empty_struct_pointee_type == NULL && !is_unary) {
+          empty_struct_pointee_type = empty_struct_pointee(operand_2->type);
+        }  /* if */
+        if (op == eok_pdiff &&
+            empty_struct_pointee_type != NULL &&
+            !empty_struct_pointee_size_is_one(empty_struct_pointee_type)) {
+          /* The difference of the char * operands is in bytes, so divide
+             it by the size of the type pointed to. */
+          if (!need_parens) {
+            write_tok_ch('(');
+            need_parens = TRUE;
+          }  /* if */
+          write_tok_ch('(');
+          scaled_pdiff = TRUE;
+        }  /* if */
       }  /* if */
       if (is_unary) {
         /* Unary operator; operator goes first. */
@@ -6884,7 +7159,8 @@ process_assignment:
         comma_column = curr_output_column;
       }  /* if */
       if (pointer_arithmetic_op) {
-        dump_possible_ptr_to_empty_struct(operand_1);
+        dump_possible_ptr_to_empty_struct(operand_1,
+                                          empty_struct_pointee_type);
       } else {
         dump_expr_with_parens(operand_1);
       }  /* if */
@@ -6902,10 +7178,15 @@ process_assignment:
         }  /* if */
         if (pointer_comparison) write_tok_str(pointer_comparison_cast);
         if (pointer_arithmetic_op) {
-          dump_possible_ptr_to_empty_struct(operand_2);
+          dump_possible_ptr_to_empty_struct(operand_2,
+                                            empty_struct_pointee_type);
         } else {
           dump_expr_with_parens(operand_2);
         }  /* if */
+      }  /* if */
+      if (scaled_pdiff) {
+        write_tok_str(") / ");
+        dump_empty_struct_pointee_size(empty_struct_pointee_type);
       }  /* if */
       if (ptr_to_empty_struct_case) {
         write_tok_ch(')');
@@ -8991,12 +9272,20 @@ parameters.
                                     /*need_leading_space=*/TRUE, &octl)) {
           write_space();
         }  /* if */
-        dump_general_declaration_using_type(var_type,
-                                            &variable->source_corresp,
-                                            variable, NO_ROUTINE, NO_FIELD,
-                                            NO_TEMP, NO_NAME, TQ_NONE,
-                                            suppress_const,
-                                            NO_COUNTER);
+        if (has_char_storage(variable)) {
+          write_tok_str("char ");
+          dump_declared_variable_name(variable);
+          write_tok_ch('[');
+          write_unsigned_num(skip_typerefs(var_type)->size);
+          write_tok_ch(']');
+        } else {
+          dump_general_declaration_using_type(var_type,
+                                              &variable->source_corresp,
+                                              variable, NO_ROUTINE, NO_FIELD,
+                                              NO_TEMP, NO_NAME, TQ_NONE,
+                                              suppress_const,
+                                              NO_COUNTER);
+        }  /* if */
 #if !C_GEN_BE_GENERATES_ANSI_C
       }  /* if */
 #endif /* !C_GEN_BE_GENERATES_ANSI_C */
@@ -9011,6 +9300,13 @@ parameters.
 #endif /* NAMED_REGISTERS_ALLOWED */
       } else {
         form_var_reg_name(variable->asm_name_or_reg.reg, &octl);
+      }  /* if */
+      if (has_char_storage(variable) && variable->alignment == 0 &&
+          alignment_of_type(var_type) > 1) {
+        /* Emit this after the assembly name, which is required by GCC. */
+        write_tok_str(" __attribute__((__aligned__(");
+        write_unsigned_num(alignment_of_type(var_type));
+        write_tok_str(")))");
       }  /* if */
       /* Emit attributes associated with this variable. */
       (void)form_variable_attributes(variable, /*need_leading_space=*/TRUE,
@@ -9027,7 +9323,11 @@ parameters.
          the size of the executable.  However, do put out definitions
          for template static data members that are arrays, or otherwise
          the template prelinker could loop. */
-      if ((dump_initializers && init_con != NULL) ||
+      if (has_char_storage(variable)) {
+        /* An empty class has no value, so there is nothing to initialize
+           (but a weak variable needs an initializer). */
+        if (force_zeroing_of_comdat_variable) write_tok_str(" = {0}");
+      } else if ((dump_initializers && init_con != NULL) ||
           force_zeroing_of_comdat_variable ||
           (init_kind == (an_init_kind)initk_zero &&
            !variable->suppress_inline_definition &&
@@ -9323,7 +9623,7 @@ its definition can need the declaration.
 #endif /* !defined(NO_TENTATIVE_THREAD_LOCAL_DECLS) */
 
 #if C_GEN_BE_GENERATES_C23 || NO_TENTATIVE_THREAD_LOCAL_DECLS
-static a_boolean is_put_out_as_thread_local(a_variable_ptr var)
+static a_boolean is_thread_local_in_generated_c(a_variable_ptr var)
 /*
 Return TRUE if the variable is put out with "__thread": a thread_local variable
 or one declared with the GNU "__thread" keyword (dump_variable_decl).
@@ -9338,7 +9638,7 @@ or one declared with the GNU "__thread" keyword (dump_variable_decl).
   }  /* if */
 #endif /* DECL_MODIFIERS_IN_USE && (MICROSOFT_EXTENSIONS_ALLOWED || ...) */
   return result;
-}  /* is_put_out_as_thread_local */
+}  /* is_thread_local_in_generated_c */
 #endif /* C_GEN_BE_GENERATES_C23 || NO_TENTATIVE_THREAD_LOCAL_DECLS */
 
 
@@ -9396,7 +9696,7 @@ interleaved with the variables.
          definition in another translation unit. */
 #if C_GEN_BE_GENERATES_C23 || NO_TENTATIVE_THREAD_LOCAL_DECLS
     } else if (!dump_initializers && scope->kind == sck_file &&
-               is_put_out_as_thread_local(var_ptr) &&
+               is_thread_local_in_generated_c(var_ptr) &&
                var_ptr->storage_class != sc_extern) {
       /* In C23, a non-extern file-scope thread_local declaration is always
          a definition, so we cannot follow the usual pattern of putting out
@@ -9406,7 +9706,7 @@ interleaved with the variables.
     } else {
       a_boolean dump_no_init = dump_vars_without_initializers;
 #if C_GEN_BE_GENERATES_C23 || NO_TENTATIVE_THREAD_LOCAL_DECLS
-      if (scope->kind == sck_file && is_put_out_as_thread_local(var_ptr)) {
+      if (scope->kind == sck_file && is_thread_local_in_generated_c(var_ptr)) {
         /* We skipped the "forward declaration" of thread-local variables,
            so we need to ensure that they are put out in the "definition"
            pass over the variable list. */
@@ -9506,6 +9806,34 @@ issue diagnostics for them (warnings or errors depending on the version).
 
 #endif /* GNU_EXTENSIONS_ALLOWED */
 
+static void dump_param_char_storage(a_scope_ptr scope)
+/*
+Declare the local storage for the parameters of the function whose scope is
+given that are referenced via such storage (see param_has_char_storage).
+*/
+{
+  a_variable_ptr param;
+
+  for (param = scope->variant.routine.parameters; param != NULL;
+       param = param->next) {
+    if (param_has_char_storage(param)) {
+      write_tok_str("auto char ");
+      dump_declared_variable_name(param);
+      write_str("__s");
+      write_tok_ch('[');
+      write_unsigned_num(skip_typerefs(param->type)->size);
+      write_tok_ch(']');
+      if (alignment_of_type(param->type) > 1) {
+        write_tok_str(" __attribute__((__aligned__(");
+        write_unsigned_num(alignment_of_type(param->type));
+        write_tok_str(")))");
+      }  /* if */
+      write_tok_ch(';');
+    }  /* if */
+  }  /* for */
+}  /* dump_param_char_storage */
+
+
 static void dump_block_declarations(a_statement_ptr statement)
 /*
 Dump out the declarations (if any) for a block.
@@ -9535,6 +9863,7 @@ Dump out the declarations (if any) for a block.
     dump_local_label_declarations(scope);
 #endif /* GNU_EXTENSIONS_ALLOWED */
     dump_scope_pragmas(scope);
+    if (rout != NULL) dump_param_char_storage(scope);
     dump_scope_variables(scope,
                          /*interleave_asm_decls=*/FALSE,
                          /*dump_vars_without_initializers=*/TRUE,
