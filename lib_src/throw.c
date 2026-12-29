@@ -28,6 +28,17 @@ Throw processing for exception handling.
 #else
 #define NFCXX_EH_UNWIND_RUNTIME 0
 #endif
+/* nfcxx: on macOS an exception that no handler of this runtime takes goes on to the system's C++ runtime (libc++abi),
+   when a frame of another compiler is on the stack: a library built by nfcxx is called by programs the system's
+   compiler built, whose handlers are in the unwinder's tables.  See "Exceptions that leave for libc++abi" below.
+   NFCXX_EH_NO_FOREIGN turns it off. */
+#ifndef NFCXX_EH_FOREIGN
+#if NFCXX_EH_UNWIND_RUNTIME && defined(__APPLE__) && defined(__EDG_IA64_ABI) && !defined(NFCXX_EH_NO_FOREIGN)
+#define NFCXX_EH_FOREIGN 1
+#else
+#define NFCXX_EH_FOREIGN 0
+#endif
+#endif /* ifndef NFCXX_EH_FOREIGN */
 
 #if EXCEPTION_HANDLING
 
@@ -172,6 +183,11 @@ typedef struct a_throw_stack_entry {
 			/* For a detached entry: called with object_address
 			   when the object has been destroyed and the last
 			   reference is gone. */
+  a_byte_boolean
+		foreign_owned;
+			/* TRUE once the object has been handed to the
+			   system's C++ runtime (NFCXX_EH_FOREIGN), which
+			   destroys it and frees its memory. */
 } a_throw_stack_entry;
 
 
@@ -536,6 +552,73 @@ empty then remove it from the stack.
     }  /* if */
   }  /* if */
 }  /* eh_free_on_stack */
+
+
+#if NFCXX_EH_FOREIGN
+EXTERN_C void* dlopen(const char*, int);
+EXTERN_C void* dlsym(void*, const char*);
+
+static void* nfcxx_abi_symbol(const char* name)
+/*
+The address of a symbol of libc++abi, or NULL.
+*/
+{
+  static void*	handle = NULL;
+  /* RTLD_LAZY | RTLD_NOLOAD: the library is there already, or nothing is handed over. */
+  if (handle == NULL) handle = dlopen("/usr/lib/libc++abi.dylib", 0x1 | 0x10);
+  return handle == NULL ? NULL : dlsym(handle, name);
+}  /* nfcxx_abi_symbol */
+
+
+/* libc++abi's own functions, by their addresses: a program may define functions of these names (nfcxx's EH shim does,
+   for std::make_exception_ptr), and those are not the ones that __cxa_throw's object comes from. */
+static void*	(*nfcxx_abi_allocate_exception)(size_t) = NULL;
+static void	(*nfcxx_abi_free_exception)(void*) = NULL;
+static void	(*nfcxx_abi_throw)(void*, void*, void (*)(void*)) = NULL;
+
+static a_boolean nfcxx_abi_available(void)
+/*
+TRUE if libc++abi's functions were found (looked up once).
+*/
+{
+  static int	state = 0;
+
+  if (state == 0) {
+    nfcxx_abi_allocate_exception = (void* (*)(size_t))nfcxx_abi_symbol("__cxa_allocate_exception");
+    nfcxx_abi_free_exception = (void (*)(void*))nfcxx_abi_symbol("__cxa_free_exception");
+    nfcxx_abi_throw = (void (*)(void*, void*, void (*)(void*)))nfcxx_abi_symbol("__cxa_throw");
+    state = (nfcxx_abi_allocate_exception != NULL && nfcxx_abi_free_exception != NULL &&
+             nfcxx_abi_throw != NULL) ? 1 : -1;
+  }  /* if */
+  return state > 0;
+}  /* nfcxx_abi_available */
+
+
+static void* eh_alloc_object(a_sizeof_t size)
+/*
+Allocate the memory of a thrown object: in libc++abi, so that the object can be handed to it where it is (no copy of an
+object whose constructor has run).
+*/
+{
+  return nfcxx_abi_available() ? nfcxx_abi_allocate_exception(size) : eh_alloc_on_stack(size);
+}  /* eh_alloc_object */
+
+
+static void eh_free_object(void* ptr)
+/*
+Free the memory of a thrown object.
+*/
+{
+  if (nfcxx_abi_available()) {
+    nfcxx_abi_free_exception(ptr);
+  } else {
+    eh_free_on_stack(ptr);
+  }  /* if */
+}  /* eh_free_object */
+#else /* !NFCXX_EH_FOREIGN */
+#define eh_alloc_object(size) eh_alloc_on_stack(size)
+#define eh_free_object(ptr) eh_free_on_stack(ptr)
+#endif /* NFCXX_EH_FOREIGN */
 
 
 /* Determine whether the type qualifiers are acceptable.  The thrown type
@@ -1364,6 +1447,399 @@ static RUNTIME_EH_TLS an_access_flag_string access_flags;
 static RUNTIME_EH_TLS a_boolean use_access_flags;
 static void nfcxx_finish_throw(void);
 
+#if NFCXX_EH_FOREIGN
+/*
+nfcxx: exceptions that leave for libc++abi.  The handlers of code that the system's compiler built are in the
+unwinder's tables, not on the EH stack, so a throw whose search of the EH stack finds nothing used to end in terminate
+although such a handler was waiting (a library built by nfcxx, called by a program or a Python extension built by
+clang).  Such a throw now looks for a frame of another compiler that takes the exception (the frames with a
+language-specific data area: nothing the gcc back end compiles has one; nfcxx_foreign_frame_probe), and if there is
+one the throw is handed to libc++abi:
+- the cleanups of this runtime's frames below that frame run here, as for any throw (they are not in the unwinder's
+  tables), before those of the other compiler's frames between them, and the EH stack is left at the first entry beyond
+  that frame;
+- the object, which lives in libc++abi's memory (eh_alloc_object), and its destructor go to its __cxa_throw with the
+  object's type_info.  A type_info this runtime's code refers to is libc++abi's own where the image is not the
+  program's: dyld binds the image's weak definitions (typeinfo.c, the front end's) to libc++abi's.  One whose class is
+  not libc++abi's is not handed over.  A pointer's type_info is looked up in libc++abi (pointers to fundamental types)
+  or made here.
+Not handed over, so terminate as before: a throw that no such frame takes (a program built by nfcxx alone keeps its
+terminate handler), a program built for the unwinder (--nfcxx_eh_unwind), an object that an exception_ptr or a handler
+beyond the foreign frame still refers to, multi-level pointers and pointers to members.  The EH state is not
+thread-local on this target, so this is for one thread at a time, as every throw here.
+*/
+EXTERN_C void* memcpy(void*, const void*, size_t);
+EXTERN_C size_t strlen(const char*);
+EXTERN_C char* strcpy(char*, const char*);
+EXTERN_C char* strcat(char*, const char*);
+
+static int nfcxx_abi_type_kind(const void* type_info)
+/*
+Which of libc++abi's type_info classes the object is of (its virtual function table is libc++abi's): the index of the
+class below, or -1 when it is none of them.
+*/
+{
+  static const char* const	names[] = {
+    "_ZTVN10__cxxabiv117__class_type_infoE", "_ZTVN10__cxxabiv120__si_class_type_infoE",
+    "_ZTVN10__cxxabiv121__vmi_class_type_infoE", "_ZTVN10__cxxabiv116__enum_type_infoE",
+    "_ZTVN10__cxxabiv123__fundamental_type_infoE", "_ZTVN10__cxxabiv117__array_type_infoE",
+    "_ZTVN10__cxxabiv120__function_type_infoE", "_ZTVN10__cxxabiv119__pointer_type_infoE",
+    "_ZTVN10__cxxabiv129__pointer_to_member_type_infoE" };
+  static void*			tables[sizeof(names) / sizeof(names[0])];
+  void*				vptr = *(void* const*)type_info;
+  int				result = -1;
+  unsigned			i;
+
+  for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+    if (tables[i] == NULL) {
+      void*	table = nfcxx_abi_symbol(names[i]);
+      /* The address point is past the offset to top and the type_info pointer. */
+      if (table != NULL) tables[i] = (void*)((void**)table + 2);
+    }  /* if */
+    if (tables[i] != NULL && tables[i] == vptr) result = (int)i;
+  }  /* for */
+  return result;
+}  /* nfcxx_abi_type_kind */
+
+#define NFCXX_TIK_CLASS 0
+#define NFCXX_TIK_SI_CLASS 1
+#define NFCXX_TIK_VMI_CLASS 2
+#define NFCXX_TIK_ENUM 3
+
+/* The bit of a type_info's name pointer that says the object is not the only one of its type in the program (arm64
+   macOS): libc++abi compares two such objects by their names, and any other two by their addresses. */
+#if defined(__aarch64__) || defined(__arm64__)
+#define NFCXX_NON_UNIQUE_RTTI_BIT ((uintptr_t)1 << 63)
+#else /* !arm64 */
+#define NFCXX_NON_UNIQUE_RTTI_BIT ((uintptr_t)0)
+#endif /* arm64 */
+
+#if defined(__aarch64__) || defined(__arm64__)
+typedef struct an_nfcxx_dl_info {
+  const char*	dli_fname;
+  void*		dli_fbase;
+  const char*	dli_sname;
+  void*		dli_saddr;
+} an_nfcxx_dl_info;
+EXTERN_C int dladdr(const void*, an_nfcxx_dl_info*);
+
+static void* nfcxx_image_of(const void* address)
+/*
+The image that holds an address (its Mach-O header), or NULL.
+*/
+{
+  an_nfcxx_dl_info	info;
+
+  return dladdr(address, &info) != 0 ? info.dli_fbase : NULL;
+}  /* nfcxx_image_of */
+
+
+static a_boolean nfcxx_own_type_info(const void*	type_info,
+                                     const void*	foreign_image)
+/*
+TRUE if the front end emitted the type_info object and the image of the foreign frame has another: the object lies in
+this image, or in another that has this runtime, and not in the foreign frame's.
+*/
+{
+  an_nfcxx_dl_info	info;
+  an_nfcxx_dl_info	own;
+  a_boolean		result = FALSE;
+
+  if (dladdr(type_info, &info) != 0 && dladdr((const void*)&nfcxx_abi_symbol, &own) != 0 &&
+      info.dli_fbase != foreign_image) {
+    if (info.dli_fbase == own.dli_fbase) {
+      result = TRUE;
+    } else {
+      /* RTLD_LAZY | RTLD_NOLOAD | RTLD_FIRST: that image alone. */
+      void*	handle = dlopen(info.dli_fname, 0x1 | 0x10 | 0x100);
+      if (handle != NULL && dlsym(handle, "__throw") != NULL) result = TRUE;
+    }  /* if */
+  }  /* if */
+  return result;
+}  /* nfcxx_own_type_info */
+
+
+typedef struct an_nfcxx_type_info_copy {
+  struct an_nfcxx_type_info_copy*
+		next;
+  const void*	original;
+  const void*	foreign_image;
+  void*		words[1];
+			/* The copy (more than one word). */
+} an_nfcxx_type_info_copy;
+#endif /* arm64 */
+
+static const void* nfcxx_shared_type_info(const void*	type_info,
+                                          const void*	foreign_image)
+/*
+The type_info object to give libc++abi for a type whose type_info object here is type_info, when the handlers are in
+foreign_image.  On arm64 the system's
+compiler keeps the type_info of a class without a key function private to each image and sets the bit of its name
+pointer that says so, and libc++abi compares two such objects by name; an object without the bit matches by address
+only.  The front end's objects have no such bit and are not shared with the program either, so libc++abi gets a copy
+that has the bit, with copies of the base classes' objects.  An object of a library the system's compiler built (the
+image's reference is bound to it) is given as it is, and so is one in the image of the handlers (objects of both
+compilers linked into one image: the linker made the two one).
+*/
+{
+  const void*	result = type_info;
+#if defined(__aarch64__) || defined(__arm64__)
+  static an_nfcxx_type_info_copy*	copies = NULL;
+  an_nfcxx_type_info_copy*		copy;
+  void* const*				words = (void* const*)type_info;
+  int					kind = nfcxx_abi_type_kind(type_info);
+  size_t				n_words = 2;
+  unsigned				n_bases;
+  unsigned				i;
+
+  if ((kind == NFCXX_TIK_CLASS || kind == NFCXX_TIK_SI_CLASS || kind == NFCXX_TIK_VMI_CLASS ||
+       kind == NFCXX_TIK_ENUM) && ((uintptr_t)words[1] & NFCXX_NON_UNIQUE_RTTI_BIT) == 0) {
+    for (copy = copies;
+         copy != NULL && (copy->original != type_info || copy->foreign_image != foreign_image);
+         copy = copy->next) ;
+    if (copy == NULL && nfcxx_own_type_info(type_info, foreign_image)) {
+      /* __si_class_type_info has the base's type_info after the name; __vmi_class_type_info has two unsigned ints
+         (flags, the number of bases), then a type_info and a long for each base. */
+      n_bases = kind == NFCXX_TIK_VMI_CLASS ? ((const unsigned*)type_info)[5] : 0;
+      if (kind == NFCXX_TIK_SI_CLASS) n_words = 3;
+      if (kind == NFCXX_TIK_VMI_CLASS) n_words = 3 + 2 * (size_t)n_bases;
+      copy = (an_nfcxx_type_info_copy*)malloc(sizeof(an_nfcxx_type_info_copy) + n_words * sizeof(void*));
+      if (copy != NULL) {
+        memcpy(copy->words, type_info, n_words * sizeof(void*));
+        copy->words[1] = (void*)((uintptr_t)words[1] | NFCXX_NON_UNIQUE_RTTI_BIT);
+        copy->original = type_info;
+        copy->foreign_image = foreign_image;
+        copy->next = copies;
+        copies = copy;
+        if (kind == NFCXX_TIK_SI_CLASS) {
+          copy->words[2] = (void*)nfcxx_shared_type_info(words[2], foreign_image);
+        }  /* if */
+        for (i = 0; i < n_bases; i++) {
+          copy->words[3 + 2 * i] = (void*)nfcxx_shared_type_info(words[3 + 2 * i], foreign_image);
+        }  /* for */
+      }  /* if */
+    }  /* if */
+    if (copy != NULL) result = (const void*)copy->words;
+  }  /* if */
+#endif /* arm64 */
+  return result;
+}  /* nfcxx_shared_type_info */
+
+
+/* The IA-64 ABI's __pointer_type_info, for the type_info of a pointer type made here. */
+typedef struct an_nfcxx_pointer_type_info {
+  void*		vptr;
+  const char*	name;
+  unsigned int	flags;
+  const void*	pointee;
+  struct an_nfcxx_pointer_type_info*
+		next;
+} an_nfcxx_pointer_type_info;
+
+static void* nfcxx_foreign_type_info(a_throw_stack_entry_ptr	tsep,
+                                     const void*		foreign_image)
+/*
+The type_info to give libc++abi for the object of a throw stack entry (a primary one) when the handlers are in
+foreign_image, or NULL when there is none.
+*/
+{
+  static an_nfcxx_pointer_type_info*	made = NULL;
+  an_nfcxx_pointer_type_info*		ptip;
+  const void*				type_info = (const void*)tsep->type_info;
+  const char*				name;
+  char*					full_name;
+  unsigned int				flags = 0;
+  void*					result = NULL;
+  void*					table;
+  size_t				length;
+
+  if (type_info != NULL && nfcxx_abi_type_kind(type_info) >= 0 && tsep->ptr_flags == NULL &&
+      (tsep->flags & ~(ETS_IS_POINTER | ETS_CONST | ETS_VOLATILE)) == 0) {
+    type_info = nfcxx_shared_type_info(type_info, foreign_image);
+    if ((tsep->flags & ETS_IS_POINTER) == 0) {
+      result = (void*)type_info;
+    } else {
+      /* The front end names the type pointed to and gives the pointer and the qualifiers as flags. */
+      if (tsep->flags & ETS_CONST) flags |= 0x1;
+      if (tsep->flags & ETS_VOLATILE) flags |= 0x2;
+      for (ptip = made; ptip != NULL && result == NULL; ptip = ptip->next) {
+        if (ptip->pointee == type_info && ptip->flags == flags) result = (void*)ptip;
+      }  /* for */
+      if (result == NULL) {
+        /* The type's name, without the bit that says the name is not unique in the program (arm64). */
+        name = (const char*)((uintptr_t)((const char* const*)type_info)[1] & ~NFCXX_NON_UNIQUE_RTTI_BIT);
+        length = strlen(name);
+        full_name = (char*)malloc(length + 8);
+        table = nfcxx_abi_symbol("_ZTVN10__cxxabiv119__pointer_type_infoE");
+        if (full_name != NULL && table != NULL) {
+          strcpy(full_name, "_ZTIP");
+          if (flags & 0x2) strcat(full_name, "V");
+          if (flags & 0x1) strcat(full_name, "K");
+          strcat(full_name, name);
+          /* libc++abi has the pointers to the fundamental types, which its handlers compare by address. */
+          result = nfcxx_abi_symbol(full_name);
+          if (result != NULL) {
+            free(full_name);
+          } else {
+            ptip = (an_nfcxx_pointer_type_info*)malloc(sizeof(an_nfcxx_pointer_type_info));
+            if (ptip != NULL) {
+              ptip->vptr = (void*)((void**)table + 2);
+              ptip->name = full_name + 4;
+              /* Not unique: another image's type_info of the same type is compared with this one by name. */
+              ptip->name = (const char*)((uintptr_t)ptip->name | NFCXX_NON_UNIQUE_RTTI_BIT);
+              ptip->flags = flags;
+              ptip->pointee = type_info;
+              ptip->next = made;
+              made = ptip;
+              result = (void*)ptip;
+            }  /* if */
+          }  /* if */
+        }  /* if */
+      }  /* if */
+    }  /* if */
+  }  /* if */
+  return result;
+}  /* nfcxx_foreign_type_info */
+
+
+/* What the stack walk of nfcxx_foreign_destination looks for and finds. */
+typedef struct an_nfcxx_foreign_search {
+  a_throw_stack_entry_ptr
+		tsep;
+			/* The primary entry of the throw. */
+  a_boolean	type_info_looked_up;
+  void*		type_info;
+			/* The type_info for libc++abi, once the first frame
+			   with a language-specific data area is seen. */
+  struct _Unwind_Exception*
+		exception;
+			/* The object's header in libc++abi, when the frames'
+			   personality routines can be asked. */
+  uintptr_t	cfa;
+			/* The canonical frame address of the frame that
+			   takes the exception, 0 if none. */
+} an_nfcxx_foreign_search;
+
+/* libunwind's: the frame's unwind information (the personality routine is the fourth word). */
+EXTERN_C int unw_get_proc_info(void*, void*);
+typedef _Unwind_Reason_Code (*an_nfcxx_personality_routine)(int, _Unwind_Action, _Unwind_Exception_Class,
+                                                           struct _Unwind_Exception*, struct _Unwind_Context*);
+
+static _Unwind_Reason_Code nfcxx_foreign_frame_probe(struct _Unwind_Context	*context,
+                                                     void			*arg)
+/*
+The callback of the stack walk of nfcxx_foreign_destination, called for each frame from the throw outwards.  A frame
+with a language-specific data area is a frame of another compiler.  The first one's image decides the type_info that
+libc++abi gets (nfcxx_shared_type_info).  Each one's personality routine is then asked what the unwinder's search phase
+asks, with the object's header as libc++abi sets it up (__cxa_init_primary_exception): the walk stops at the frame
+that has a handler.  Where the header cannot be set up (a libc++abi without that function), the first such frame is
+taken to have one.
+*/
+{
+  an_nfcxx_foreign_search*	search = (an_nfcxx_foreign_search*)arg;
+  _Unwind_Reason_Code		result = _URC_NO_REASON;
+
+  if (_Unwind_GetLanguageSpecificData(context) != 0) {
+    if (!search->type_info_looked_up) {
+      a_throw_stack_entry_ptr	tsep = search->tsep;
+      const void*		foreign_image = NULL;
+      void*			(*init)(void*, void*, void (*)(void*));
+      search->type_info_looked_up = TRUE;
+#if defined(__aarch64__) || defined(__arm64__)
+      foreign_image = nfcxx_image_of((const void*)_Unwind_GetIP(context));
+#endif /* arm64 */
+      search->type_info = nfcxx_foreign_type_info(tsep, foreign_image);
+      init = (void* (*)(void*, void*, void (*)(void*)))nfcxx_abi_symbol("__cxa_init_primary_exception");
+      if (search->type_info != NULL && init != NULL) {
+        a_destructor_ptr	destructor = tsep->destructor;
+        if (is_pointer(tsep->flags, tsep->ptr_flags)) destructor = (a_destructor_ptr)NULL;
+        (void)init(tsep->object_address, search->type_info, (void (*)(void*))destructor);
+        /* The unwinder's header is the last member of libc++abi's, just before the object. */
+        search->exception = (struct _Unwind_Exception*)tsep->object_address - 1;
+      }  /* if */
+    }  /* if */
+    if (search->type_info == NULL) {
+      /* Nothing to hand over. */
+      result = _URC_END_OF_STACK;
+    } else if (search->exception == NULL) {
+      search->cfa = (uintptr_t)_Unwind_GetCFA(context);
+      result = _URC_END_OF_STACK;
+    } else {
+      /* The context of a frame of the walk is libunwind's cursor. */
+      uintptr_t		info[16];
+      if (unw_get_proc_info((void*)context, (void*)info) == 0 && info[3] != 0 &&
+          ((an_nfcxx_personality_routine)info[3])(1, _UA_SEARCH_PHASE, search->exception->exception_class,
+                                                  search->exception, context) == _URC_HANDLER_FOUND) {
+        search->cfa = (uintptr_t)_Unwind_GetCFA(context);
+        result = _URC_END_OF_STACK;
+      }  /* if */
+    }  /* if */
+  }  /* if */
+  return result;
+}  /* nfcxx_foreign_frame_probe */
+
+
+static void* nfcxx_foreign_destination(uintptr_t *limit)
+/*
+Called by __throw when the EH stack has no destination for the current throw.  If a frame of another compiler takes
+the exception, return the type_info to give libc++abi and set *limit to that frame's canonical frame address: the EH
+stack entries below that address belong to the frames the throw leaves.  Otherwise return NULL.
+*/
+{
+  an_nfcxx_foreign_search	search;
+
+  *limit = 0;
+  search.tsep = curr_throw_stack_entry;
+  if (search.tsep->is_rethrow) search.tsep = search.tsep->primary_entry;
+  search.type_info_looked_up = FALSE;
+  search.type_info = NULL;
+  search.exception = NULL;
+  search.cfa = 0;
+  if (nfcxx_abi_available() && !__nfcxx_eh_unwind_frames && !search.tsep->detached) {
+    (void)_Unwind_Backtrace(nfcxx_foreign_frame_probe, (void*)&search);
+  }  /* if */
+  *limit = search.cfa;
+  return search.cfa != 0 ? search.type_info : NULL;
+}  /* nfcxx_foreign_destination */
+
+
+static void free_discarded_entries(void);
+
+static void nfcxx_foreign_throw(void*			type_info,
+                                an_eh_stack_entry_ptr	outer_ehsep)
+/*
+Hand the current throw to libc++abi, once the frames below the foreign frame have been cleaned up.  outer_ehsep is the
+first EH stack entry beyond that frame (NULL if none).  Returns only if the object cannot be handed over: something
+else still refers to it.
+*/
+{
+  a_throw_stack_entry_ptr	tsep = curr_throw_stack_entry;
+  a_throw_stack_entry_ptr	primary_tsep;
+
+  primary_tsep = tsep->is_rethrow ? tsep->primary_entry : tsep;
+  if (primary_tsep->use_count == 1 && !primary_tsep->dtor_called) {
+    void*		object_address = primary_tsep->object_address;
+    a_destructor_ptr	destructor = primary_tsep->destructor;
+    if (is_pointer(primary_tsep->flags, primary_tsep->ptr_flags)) {
+      destructor = (a_destructor_ptr)NULL;
+    }  /* if */
+    /* Leave the throw marker and the entries of the frames that have been cleaned up. */
+    __curr_eh_stack_entry = outer_ehsep;
+    /* The object is libc++abi's from here on: the entries go without destroying or freeing it. */
+    primary_tsep->foreign_owned = TRUE;
+    primary_tsep->use_count = 0;
+    primary_tsep->dtor_called = TRUE;
+    primary_tsep->discard_entry = TRUE;
+    primary_tsep->in_handler = FALSE;
+    tsep->discard_entry = TRUE;
+    tsep->in_handler = FALSE;
+    free_discarded_entries();
+    nfcxx_abi_throw(object_address, type_info, (void (*)(void*))destructor);
+  }  /* if */
+}  /* nfcxx_foreign_throw */
+#endif /* NFCXX_EH_FOREIGN */
+
+
 EXTERN_C void __throw(void)
 /*
 Process a throw.  This routine looks through the stack entries for
@@ -1375,6 +1851,10 @@ a try block with a catch that matches the type of the object thrown.
   an_eh_stack_entry_ptr		non_internal_destination_ehsep = NULL;
 #endif /* !UNWIND_STACK_BEFORE_CALLING_TERMINATE */
   a_boolean			use_unwinder = FALSE;
+#if NFCXX_EH_FOREIGN
+  void*				foreign_type_info = NULL;
+  uintptr_t			foreign_limit = 0;
+#endif /* NFCXX_EH_FOREIGN */
 
   destination_ehsep = NULL;
   etsp_found = NULL;
@@ -1553,8 +2033,18 @@ a try block with a catch that matches the type of the object thrown.
   ehsep = __curr_eh_stack_entry;
   /* Skip past the throw marker entry. */
   ehsep = ehsep->next;
+#if NFCXX_EH_FOREIGN
+  /* No destination here, and a frame of another compiler on the stack: the cleanup stops at that frame and the throw
+     goes on in libc++abi (see nfcxx_foreign_throw). */
+  if (destination_ehsep == NULL) {
+    foreign_type_info = nfcxx_foreign_destination(&foreign_limit);
+  }  /* if */
+#endif /* NFCXX_EH_FOREIGN */
   while (ehsep != destination_ehsep) {
     an_eh_stack_entry_kind	kind = ehsep->kind;
+#if NFCXX_EH_FOREIGN
+    if (foreign_type_info != NULL && (uintptr_t)ehsep >= foreign_limit) break;
+#endif /* NFCXX_EH_FOREIGN */
 #if DEBUG
      if (__debug_level >= 2) {
        fprintf(__f_debug, "Pass 2 processing EH stack entry at %p, kind=%d\n",
@@ -1621,6 +2111,9 @@ a try block with a catch that matches the type of the object thrown.
      found.  When the internal try block does its rethrow, the rethrow will
      result in a call to terminate() when no matching handler is found. */
   if (destination_ehsep == NULL) {
+#if NFCXX_EH_FOREIGN
+    if (foreign_type_info != NULL) nfcxx_foreign_throw(foreign_type_info, ehsep);
+#endif /* NFCXX_EH_FOREIGN */
     /* Indicate that the current thrown object is now in a handler.  This
        makes the object eligible for a rethrow. */
     curr_throw_stack_entry->in_handler = TRUE;
@@ -1857,6 +2350,7 @@ Push an entry onto the throw stack and initialize its fields.
   tsep->throw_marker.kind = ehsek_throw_processing_marker;
   tsep->detached = FALSE;
   tsep->detached_free = NULL;
+  tsep->foreign_owned = FALSE;
 }  /* push_throw_stack */
 
 
@@ -1945,7 +2439,7 @@ a pointer to an array of ETS flags for multi-level pointers is passed.
 {
   void*				object_address;
 
-  object_address = (void *)eh_alloc_on_stack(size);
+  object_address = (void *)eh_alloc_object(size);
   push_throw_stack(type_info, (a_destructor_ptr)NULL, ETS_NO_FLAGS,
                    ptr_flags, (an_access_flag_string)NULL,
 	           /*use_access_flags=*/FALSE, object_address,
@@ -1978,7 +2472,7 @@ are provided.
 #else /* !ABI_COMPATIBILITY_VERSION <= 237 */
   destructor = (a_destructor_ptr)NULL;
 #endif /* ABI_COMPATIBILITY_VERSION <= 237 */
-  object_address = (void *)eh_alloc_on_stack(size);
+  object_address = (void *)eh_alloc_object(size);
   push_throw_stack(type_info, destructor, ets_flags, (an_ETS_flag_set*)NULL,
                    (an_access_flag_string)NULL,
 	           /*use_access_flags=*/FALSE, object_address,
@@ -2005,7 +2499,7 @@ generated by the front end.
 {
   void*				object_address;
 
-  object_address = (void *)eh_alloc_on_stack(size);
+  object_address = (void *)eh_alloc_object(size);
   push_throw_stack(type_info, destructor, ets_flags, (an_ETS_flag_set*)NULL,
                    (an_access_flag_string)NULL,
 	           /*use_access_flags=*/FALSE, object_address,
@@ -2031,7 +2525,7 @@ because that is how it is passed by the code generated by the front end.
 {
   void*				object_address;
 
-  object_address = (void *)eh_alloc_on_stack(size);
+  object_address = (void *)eh_alloc_object(size);
   push_throw_stack(type_info, type_info->destructor, ets_flags,
                    (an_ETS_flag_set*)NULL, access_flags,
                    /*use_access_flags=*/TRUE,
@@ -2059,6 +2553,7 @@ everything below it.
           curr_throw_stack_entry->use_count == 0)) {
     a_throw_stack_entry_ptr	tsep = curr_throw_stack_entry;
     a_boolean			is_rethrow = tsep->is_rethrow;
+    a_boolean			foreign_owned = tsep->foreign_owned;
     void*			object_address = tsep->object_address;
     /* If this is not a rethrow, the destructor should have already been
        called. */
@@ -2069,9 +2564,9 @@ everything below it.
        entry and the object must be freed in the reverse of the order
        in which they were allocated since this is a stack. */
     eh_free_on_stack(tsep);
-    if (!is_rethrow) {
+    if (!is_rethrow && !foreign_owned) {
       /* Free the space used for the copy of the object. */
-      eh_free_on_stack(object_address);
+      eh_free_object(object_address);
     }  /* if */
   }  /* while */
 }  /* free_discarded_entries */

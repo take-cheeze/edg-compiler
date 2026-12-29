@@ -6549,6 +6549,34 @@ Note that the returned type is intended as an rvalue type, so qualifiers like
 }  /* type_after_array_to_pointer_transformation */
 
 
+static a_boolean enum_values_fit_type(a_type_ptr enum_type,
+                                      a_type_ptr dest_type)
+/*
+Return TRUE if enum_type is an unscoped enumeration without a fixed underlying
+type and dest_type can represent all of its values.  The values of such an
+enumeration are those of the narrowest bit-field that holds its enumerators,
+not those of the integral type chosen to implement it, and an integral type
+that represents every enumerator represents that whole range.  An enumerator
+whose value is not known yet makes the result FALSE.
+*/
+{
+  a_boolean      fit = FALSE;
+  a_constant_ptr con;
+
+  if (is_enum(enum_type) && is_integral(dest_type) && !is_bool(dest_type) &&
+      !enum_type->variant.integer.is_scoped_enum &&
+      !enum_type->variant.integer.has_explicit_enum_base) {
+    fit = TRUE;
+    for (con = enum_type->variant.integer.enum_info.constant_list;
+         fit && con != NULL; con = con->next) {
+      fit = constant_is(con, ck_integer) &&
+            integer_constant_in_range_for_type(con, con, dest_type);
+    }  /* for */
+  }  /* if */
+  return fit;
+}  /* enum_values_fit_type */
+
+
 a_boolean is_narrowing_conversion(a_type_ptr    source_type,
                                   a_constant    *source_constant,
                                   a_type_ptr    dest_type,
@@ -6699,6 +6727,11 @@ and a vector are compatible.
       if (source_type->variant.integer.bool_type) {
         /* Converting from bool to an integer or enumeration type is never
            narrowing. */
+        is_narrowing = FALSE;
+      } else if (!(clang_mode && source_type->size > dest_type->size) &&
+                 enum_values_fit_type(source_type, dest_type)) {
+        /* Every value of the enumeration survives.  Clang judges a smaller
+           destination by the implementation type instead. */
         is_narrowing = FALSE;
       } else if (source_type->size > dest_type->size ||
                  dest_type->variant.integer.bool_type ||

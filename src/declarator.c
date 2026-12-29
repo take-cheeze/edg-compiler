@@ -1821,7 +1821,7 @@ Scan C++ AMP restriction specifiers, "restrict(amp)", "restrict(cpu)" or
     }  /* if */
     get_token();
   }  /* while */
-  rtsp->amp_restriction = bits;
+  rtsp->amp_restriction = (a_bit_field)bits & (AMPR_CPU | AMPR_AMP);
 }  /* scan_amp_restriction */
 
 
