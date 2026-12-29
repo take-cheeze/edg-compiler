@@ -5033,7 +5033,11 @@ processing by setting flags in the constants that they've previously processed.
 {
   if (constant->kind == (a_constant_repr_kind)ck_aggregate) {
     a_type_ptr  con_type = skip_typerefs(constant->type);
-    check_assertion(!constant->has_been_prelowered);
+    /* A constant can be reached twice: the value of a class-type template
+       argument is shared by the argument lists of every template that is
+       instantiated with it, so the aggregate under it is met once for each
+       constant that refers to it.  It needs pre-lowering only once. */
+    if (constant->has_been_prelowered) return;
     if (is_immediate_class_type(con_type)) {
       prelower_class_type(con_type);
 #if IA64_ABI
