@@ -1119,6 +1119,24 @@ saved so that a destruction may be generated later.
 }  /* copy_init_pos_modifier_list */
 
 
+/*
+Whether the entity ipdp describes is reached through an address computed at
+run time: the object a variable points to, or the thrown object of a
+throw-expression.  No part of the initialization of such an entity can be
+kept as a constant aggregate, since there is no variable to give that
+constant to; each constant is assigned, and the elements a partial
+initializer omits are zeroed, by executable code (e.g., "true" and "n" in
+  struct U { std::string s; bool b; int n; };
+  throw U{str, true};
+which otherwise fails an assertion in lower_dynamic_init).
+*/
+#if !DO_FULL_PORTABLE_EH_LOWERING
+#define init_pos_is_indirect(ipdp) \
+  ((ipdp)->indirect_through_variable || (ipdp)->thrown_object_address)
+#else /* DO_FULL_PORTABLE_EH_LOWERING */
+#define init_pos_is_indirect(ipdp) ((ipdp)->indirect_through_variable)
+#endif /* DO_FULL_PORTABLE_EH_LOWERING */
+
 static void clear_init_pos_descr(an_init_pos_descr_ptr ipdp)
 /*
 Clear an initialization position description entry to default values.
@@ -6917,7 +6935,7 @@ dealt with).
         } else {
           lower_constant(repeated_con);
         }  /* if */
-        if (ipd.indirect_through_variable) {
+        if (init_pos_is_indirect(&ipd)) {
           /* The entity being initialized is not a simple variable, so we
              don't want to keep any part of the initialization as a constant
              aggregate initialization.  This can occur when initializing
@@ -7005,7 +7023,7 @@ dealt with).
            in the initialization, but if that's not possible, rewrite the
            initialization with executable statements. */
         mark_as_visited(con_ptr);
-        if (ipd.indirect_through_variable) {
+        if (init_pos_is_indirect(&ipd)) {
           insert_call_to_zero_entity(con_ptr->type,
                                      /*have_complete_object=*/TRUE,
                                      make_address_of_init_entity_node(&ipd,
@@ -7033,7 +7051,7 @@ dealt with).
         /* C++ mode. */
         lower_constant(con_ptr);
       }  /* if */
-      if (ipd.indirect_through_variable) {
+      if (init_pos_is_indirect(&ipd)) {
         /* The entity being initialized is not a simple variable, so we
            don't want to keep any part of the initialization as a constant
            aggregate initialization.  This comes up with return value
@@ -10036,7 +10054,7 @@ aggregate that are un-initialized.
                    dip->kind == (a_dynamic_init_kind)dik_lambda ||
                    dip->kind ==
                               (a_dynamic_init_kind)dik_nonconstant_aggregate));
-  if (ipdp->indirect_through_variable || is_vla_type(entity_type)) {
+  if (init_pos_is_indirect(ipdp) || is_vla_type(entity_type)) {
     /* We're partially initializing an aggregate through a pointer,
        which could indicate a ctor-initializer or braced-initializer list for
        a new expression.  Partially initialized variables (with either static
