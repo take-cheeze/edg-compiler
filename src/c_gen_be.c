@@ -1196,7 +1196,8 @@ as their value.
 {
   a_targ_size_t i;
 
-  check_assertion(gcc_is_generated_code_target && is_vector_type(type));
+  check_assertion(gcc_or_clang_is_generated_code_target &&
+                  is_vector_type(type));
   write_tok_ch('(');
   dump_type(type, /*add_pointer_to=*/FALSE);
   write_tok_str("){");
@@ -6219,7 +6220,7 @@ there's some possibility of precedence confusion and need_parens is TRUE.
 #if GNU_VECTOR_TYPES_ALLOWED
         case eok_vector_not:
           /* Because gcc doesn't support !v, use (v == 0) instead. */
-          check_assertion(gcc_is_generated_code_target &&
+          check_assertion(gcc_or_clang_is_generated_code_target &&
                           is_vector_type(operand_1->type));
           write_tok_ch('(');
           dump_expression(operand_1);
@@ -6237,7 +6238,7 @@ there's some possibility of precedence confusion and need_parens is TRUE.
                generated for the scalar operand. */
             a_host_large_unsigned i;
             a_boolean             use_temp = FALSE;
-            check_assertion(gcc_is_generated_code_target &&
+            check_assertion(gcc_or_clang_is_generated_code_target &&
                             is_vector_type(expr_type) &&
                             !is_vector_type(operand_1->type));
             if (c_gen_node_has_side_effects(operand_1, (a_boolean *)NULL)) {
@@ -6803,7 +6804,7 @@ process_assignment:
           /* Because gcc doesn't support a logical "and" operation on a
              vector argument, the expression must be rewritten.  Either
              operand (but not both) may be a scalar. */
-          check_assertion(gcc_is_generated_code_target);
+          check_assertion(gcc_or_clang_is_generated_code_target);
           write_tok_ch('(');
           if (!is_vector_type(operand_1->type)) {
             /* The "s1 && v2" case is rewritten as "s1 ? v2 != 0 : 0" so that
@@ -6841,7 +6842,7 @@ process_assignment:
           /* Because gcc doesn't support a logical "or" operation on a
              vector argument, the expression must be rewritten.  Either
              operand (but not both) may be a scalar. */
-          check_assertion(gcc_is_generated_code_target);
+          check_assertion(gcc_or_clang_is_generated_code_target);
           write_tok_ch('(');
           if (!is_vector_type(operand_1->type)) {
             /* The "s1 || v2" case is rewritten as "s1 ? -1 : v2 != 0" so that
@@ -6949,7 +6950,7 @@ process_assignment:
             a_host_large_unsigned i;
             a_boolean             temp_for_op1 = FALSE, temp_for_op2 = FALSE;
             a_boolean             temp_for_op3 = FALSE;
-            check_assertion(gcc_is_generated_code_target &&
+            check_assertion(gcc_or_clang_is_generated_code_target &&
                             operand_2 != NULL && operand_2->next != NULL &&
                             operand_2->next->next == NULL);
             operand_3 = operand_2->next;
